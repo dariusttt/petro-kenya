@@ -29,7 +29,7 @@
   const VAT = 0.16;
   const DEFAULT_SETTINGS = { dip_shortage_litres: 50, cash_shortage_kes: 1000, attendant_shortage_kes: 500,
     short_delivery_litres: 50, low_stock_petrol: 3000, low_stock_diesel: 3000, low_stock_kero: 1000, alert_emails: '', backup_emails: '',
-    mpesa_mismatch_kes: 100, rtt_alert_litres: 20, etims_gap_kes: 500, vat_rate_pct: 16 };
+    mpesa_mismatch_kes: 100, rtt_alert_litres: 20, etims_gap_kes: 500, vat_rate_pct: 16, company_name: '' };
 
   const num = v => { const f = parseFloat(v); return Number.isFinite(f) ? f : 0; };
   const r2 = v => Math.round((v + Number.EPSILON) * 100) / 100;
@@ -48,7 +48,7 @@
   function load() {
     if (memory) return memory;
     try { memory = JSON.parse(localStorage.getItem(DB_KEY)); } catch (e) { memory = null; }
-    if (!memory || memory.version !== 6) memory = seed();
+    if (!memory || memory.version !== 7) memory = seed();
     return memory;
   }
   function save() { try { localStorage.setItem(DB_KEY, JSON.stringify(memory)); } catch (e) { /* kept in memory */ } }
@@ -323,8 +323,8 @@
 
   // ── Example data for a first visit ─────────────────────────────────────────
   function seed() {
-    const db = { version: 6, seq: {}, users: [], records: [], versions: [], prices: [], alerts: [], customers: [],
-      payments: [], uploads: {}, settings: { ...DEFAULT_SETTINGS } };
+    const db = { version: 7, seq: {}, users: [], records: [], versions: [], prices: [], alerts: [], customers: [],
+      payments: [], uploads: {}, settings: { ...DEFAULT_SETTINGS, company_name: 'Example Fuels Ltd' } };
     memory = db;
     const t = kenyaToday();
     const mk = (username, password, role, station, full_name) =>
@@ -416,6 +416,7 @@
       return { user: publicUser(u) };
     }
     if (path === '/api/logout') { setSession(null); return { ok: true }; }
+    if (path === '/api/branding') return { company_name: db.settings.company_name || '' };
     // Forgotten password: the preview can't send email or SMS, so it shows the code on screen
     if (path === '/api/password/forgot' && method === 'POST') {
       const u = db.users.find(x => x.username.toLowerCase() === String(body.username || '').trim().toLowerCase());
@@ -656,7 +657,8 @@
     if (path === '/api/settings') {
       requireAdmin(pu);
       if (method === 'PUT') Object.keys(DEFAULT_SETTINGS).forEach(k => {
-        if (k in body) db.settings[k] = /_emails$/.test(k) ? String(body[k] || '') : Math.max(0, num(body[k]));
+        if (k in body) db.settings[k] = k === 'company_name' ? String(body[k] || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+          : /_emails$/.test(k) ? String(body[k] || '') : Math.max(0, num(body[k]));
       });
       return { settings: db.settings, email_configured: false };
     }

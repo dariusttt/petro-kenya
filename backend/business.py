@@ -44,6 +44,7 @@ DEFAULT_SETTINGS = {
     "rtt_alert_litres": 20,          # a pump had more than this returned to tank (RTT) in a day
     "etims_gap_kes": 500,            # sales declared on eTIMS fall this much short of pump sales
     "vat_rate_pct": 16,              # VAT rate in force (check KRA's current rate)
+    "company_name": "",              # shown at the top of the app, the sign-in screen and reports
 }
 
 
@@ -95,7 +96,12 @@ class Settings:
         for key, val in (changes or {}).items():
             if key not in DEFAULT_SETTINGS:
                 continue
-            if key in ("alert_emails", "backup_emails"):
+            if key == "company_name":
+                name = " ".join(str(val or "").split())
+                if len(name) > 80 or any(ch in name for ch in "<>{}"):
+                    raise Error(HTTPStatus.BAD_REQUEST, "Company name must be 80 characters or fewer, without < > { }")
+                clean[key] = name
+            elif key in ("alert_emails", "backup_emails"):
                 emails = [e.strip() for e in str(val or "").replace(";", ",").split(",") if e.strip()]
                 bad = [e for e in emails if "@" not in e or " " in e or len(e) > 120]
                 if bad or len(emails) > 20:
@@ -936,12 +942,17 @@ def backup_report_pdf(db_file, made_at, photos=0):
         records = [json.loads(r["data"]) for r in conn.execute(
             "SELECT data FROM records WHERE deleted_at IS NULL ORDER BY station, report_date")]
         users = conn.execute("SELECT username, full_name, role, station FROM users ORDER BY role, username").fetchall()
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'company_name'").fetchone()
+            company = json.loads(row["value"]) if row else ""
+        except sqlite3.DatabaseError:
+            company = ""
     finally:
         conn.close()
     money = lambda v: "{:,.0f}".format(num(v))
     litres = lambda v: "{:,.0f}".format(num(v))
-    doc = pdf.Document("PetroKenya backup report - %s" % made_at)
-    doc.heading("PetroKenya - Backup Report", 18)
+    doc = pdf.Document("%s backup report - %s" % (company or "PetroKenya", made_at))
+    doc.heading("%s - Backup Report" % (company or "PetroKenya"), 18)
     doc.text("Made %s.  %d saved day%s across %d branch%s, %d user%s, %d receipt photo%s." % (
         made_at, len(records), "" if len(records) == 1 else "s",
         len({r["station"] for r in records}), "" if len({r["station"] for r in records}) == 1 else "es",
