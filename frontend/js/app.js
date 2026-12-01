@@ -583,8 +583,10 @@ function openAccount() {
   // Start with every section folded, so the page is short
   document.querySelectorAll('#accountOverlay details.acct-sec').forEach(d => { d.open = false; });
   ['pwCurrent', 'pwNew'].forEach(id => $(id).value = '');
-  ['adminGroup', 'stationsSec', 'usersSec', 'alertSettingsSec', 'taxSec', 'backupSec'].forEach(id => { $(id).hidden = !isAdmin; });
+  ['adminGroup', 'companySec', 'stationsSec', 'usersSec', 'alertSettingsSec', 'taxSec', 'backupSec'].forEach(id => { $(id).hidden = !isAdmin; });
   if (isAdmin) {
+    $('coName').value = COMPANY;
+    $('coSum').textContent = COMPANY || 'Not set — PetroKenya shows at the top';
     MP_EDITING = null; renderStationsAdmin(); loadMpesaStatus();
     showAddUser(false); loadUsers();
     loadAlertSettings(); loadTaxSettings();
@@ -2110,7 +2112,7 @@ async function saveRec() {
     total_tax:      c.totalTax   || 0,
     // KRA filing fields
     kra_pin:         sv('kPin'),
-    kra_business:    sv('kBiz'),
+    kra_business:    sv('kBiz') || COMPANY,
     kra_period:      sv('kPeriod'),
     kra_etr:         sv('kEtr'),
     kra_return_type: sv('kReturnType'),
@@ -3046,7 +3048,52 @@ async function installApp() {
   $('installBtn').style.display = 'none';
 }
 
+// ── The company's name at the top (set by the admin under Account → Company) ──
+const BRAND_KEY = 'pk_brand_v1';
+let COMPANY = '';
+
+function applyBranding(name) {
+  COMPANY = String(name || '').trim();
+  [['brandName', 'brandSub'], ['loginBrandName', 'loginBrandSub']].forEach(([h, sub]) => {
+    if (COMPANY) {
+      $(h).textContent = COMPANY;
+      $(sub).textContent = 'POWERED BY PETROKENYA';
+    } else {
+      $(h).innerHTML = 'Petro<span>Kenya</span>';
+      $(sub).textContent = 'STATION MANAGEMENT SYSTEM';
+    }
+    $(h).classList.toggle('company', !!COMPANY);
+    $(sub).classList.toggle('powered', !!COMPANY);
+  });
+  document.title = COMPANY ? COMPANY + ' — PetroKenya' : 'PetroKenya — Station Dashboard';
+  if (COMPANY && $('kBiz') && !$('kBiz').value) $('kBiz').placeholder = COMPANY;
+}
+
+async function loadBranding() {
+  const cached = storeGet(BRAND_KEY);                 // show it at once, even offline
+  if (cached && typeof cached.company_name === 'string') applyBranding(cached.company_name);
+  try {
+    const res = await api('GET', '/branding');
+    storeSet(BRAND_KEY, res);
+    applyBranding(res.company_name);
+  } catch (e) { /* offline: the cached name stays */ }
+}
+
+async function saveCompanyName() {
+  if (!requireOnline('save the company name')) return;
+  try {
+    const { settings } = await api('PUT', '/settings', { company_name: sv('coName') });
+    storeSet(BRAND_KEY, { company_name: settings.company_name });
+    applyBranding(settings.company_name);
+    $('coName').value = settings.company_name;
+    $('coSum').textContent = settings.company_name || 'Not set — PetroKenya shows at the top';
+    $('companySec').open = false;
+    toast(settings.company_name ? '✅ Company name saved — ' + settings.company_name : '✅ Company name cleared');
+  } catch (e) { toast('⚠️ ' + e.message, true); }
+}
+
 async function init() {
+  loadBranding();
   // Auto-set today's date (local time, Kenya-correct)
   applyTodayDate();
   $('hStation').textContent = sv('fStation') || 'PetroKenya';

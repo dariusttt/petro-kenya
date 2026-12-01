@@ -46,6 +46,7 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET|PUT /api/settings   POST /api/settings/test-email   (admin)
     GET    /api/reports/monthly?month=YYYY-MM&station=   (.csv for a download)
     GET    /api/reports/vat?month=YYYY-MM&station=       (.csv; managers and admins)   GET /api/tax-rates
+    GET    /api/branding   (no sign-in: the company name)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
     GET    /api/analytics?station=       GET /api/export.csv?station=
@@ -1407,6 +1408,10 @@ class Handler(BaseHTTPRequestHandler):
                 if m not in ("GET", "HEAD"):
                     raise ApiError(HTTPStatus.METHOD_NOT_ALLOWED, "Method not allowed")
                 return self._static(path)
+
+            # The company's name, for the top of the app and the sign-in screen (before signing in)
+            if path == "/api/branding" and m == "GET":
+                return self._json(HTTPStatus.OK, {"company_name": self.settings.all()["company_name"]})
 
             if path == "/api/health" and m == "GET":
                 return self._json(HTTPStatus.OK, {"status": "ok", "time": now_iso()})

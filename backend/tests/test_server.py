@@ -1305,3 +1305,19 @@ class TaxTest(ServerCase):
         csv_text = mgr.req("GET", "/api/reports/vat.csv?month=2026-10")[1]
         self.assertIn("VAT payable (KES)", csv_text)
         self.assertIn("Days with no eTIMS sales figure", csv_text)
+
+
+class BrandingTest(ServerCase):
+    def test_company_name_shows_before_sign_in_and_only_admins_set_it(self):
+        anon = Client(self.base)
+        self.assertEqual(anon.req("GET", "/api/branding")[1], {"company_name": ""})
+        staff = Client(self.base).login("kisumu")
+        self.assertEqual(staff.req("PUT", "/api/settings", {"company_name": "Hijack Ltd"})[0], 403)
+        self.assertEqual(self.admin.req("PUT", "/api/settings", {"company_name": "<script>"})[0], 400)
+        self.assertEqual(self.admin.req("PUT", "/api/settings", {"company_name": "x" * 81})[0], 400)
+        self.assertEqual(self.admin.req("PUT", "/api/settings", {"company_name": "  Ngeria   Fuels Ltd "})[0], 200)
+        self.assertEqual(anon.req("GET", "/api/branding")[1], {"company_name": "Ngeria Fuels Ltd"})
+        backups = self.httpd.RequestHandlerClass.backups                       # …and heads the PDF report
+        made = backups.create()
+        with open(backups.path(made["name"][:-4] + ".pdf"), "rb") as f:
+            self.assertIn(b"/Title (Ngeria Fuels Ltd backup report", f.read())

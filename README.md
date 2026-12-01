@@ -255,6 +255,11 @@ sender name). Without them, codes go by email only.
 - **👤 → Sign out other devices** ends your other sign-ins; admins can sign any user
   out everywhere (⎋ next to the user).
 
+**Company name:** the admin sets it under **👤 → 🏢 Company**. It replaces the PetroKenya
+wordmark at the top of the app and on the sign-in screen (with "Powered by PetroKenya" beneath),
+names the browser tab, heads the PDF backup report, and fills the KRA business name when that's
+left blank. Leave it empty to show PetroKenya.
+
 **Branches** are added by the admin under **👤 → 🏪 Branches**; a new install starts with none,
 and nothing can be recorded until the first branch exists. Every branch picker (Fuel Entry,
 users, prices, records filter) uses that list. A branch can only be removed while no saved days
