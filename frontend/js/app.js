@@ -1421,16 +1421,23 @@ function pickInvoiceAccount() {
   $('invAccountNote').textContent = `Balance KES ${fmt(c.balance)}` + (c.credit_limit ? ` of KES ${fmt(c.credit_limit)} limit` : ' · no limit set');
 }
 
+let SHOW_CLOSED = false;    // the Credit page lists closed accounts only when asked
+
 async function renderCreditPage() {
   await loadCustomers();
   renderUnpaid();
-  // One-time customers show only while they owe something
-  const shown = CUSTOMERS.filter(c => !c.one_time || c.balance > 0);
+  let closed = [];
+  if (SHOW_CLOSED) {
+    try { closed = (await api('GET', '/customers?closed=1')).customers.filter(c => c.closed); } catch (e) { /* offline */ }
+  }
+  $('closedToggle').textContent = SHOW_CLOSED ? 'Hide closed accounts' : 'Show closed accounts';
+  // One-time customers show only while they owe something; closed accounts only when asked
+  const shown = CUSTOMERS.filter(c => !c.one_time || c.balance > 0).concat(closed);
   const owed = CUSTOMERS.reduce((s, c) => s + Math.max(0, c.balance), 0);
   $('creditTotals').textContent = `${shown.length} account${shown.length === 1 ? '' : 's'} · KES ${fmt(owed)} owed`;
   $('customersBody').innerHTML = shown.length ? shown.map(c => `
     <tr style="cursor:pointer" onclick="openStatement(${Number(c.id)})">
-      <td translate="no">${esc(c.name)}${c.one_time ? ' <span class="badge by">One-time</span>' : ''}</td><td translate="no">${esc(c.company || '—')}</td><td translate="no">${esc(c.phone || '—')}</td>
+      <td translate="no">${esc(c.name)}${c.one_time ? ' <span class="badge by">One-time</span>' : ''}${c.closed ? ' <span class="badge br">🔒 Closed</span>' : ''}</td><td translate="no">${esc(c.company || '—')}</td><td translate="no">${esc(c.phone || '—')}</td>
       <td class="num ${c.over_limit ? 'bad' : ''}">KES ${fmt(c.balance)}</td>
       <td class="num">${c.credit_limit ? 'KES ' + fmt(c.credit_limit) : '—'}</td>
       <td>${c.over_limit ? '<span class="badge br">Over limit</span>' : ''}</td>
@@ -1483,7 +1490,14 @@ async function openStatement(id) {
     const { customer, entries } = await api('GET', '/customers/' + id + '/statement');
     $('stName').textContent = customer.name;
     $('stSub').textContent = [customer.company, customer.phone].filter(Boolean).join(' · ') +
-      ` — balance KES ${fmt(customer.balance)}` + (customer.credit_limit ? ` · limit KES ${fmt(customer.credit_limit)}` : '');
+      ` — balance KES ${fmt(customer.balance)}` + (customer.credit_limit ? ` · limit KES ${fmt(customer.credit_limit)}` : '') +
+      (customer.closed ? ` · 🔒 Closed ${customer.closed_at.slice(0, 10)} by ${customer.closed_by}` : '');
+    // Admins close a settled account (or reopen a closed one); a closed account takes no payments
+    STATEMENT_CLOSED = customer.closed;
+    $('stCloseBtn').hidden = !(USER && USER.role === 'admin');
+    $('stCloseBtn').textContent = customer.closed ? '🔓 Reopen Account' : '🔒 Close Account';
+    $('stCloseBtn').className = 'btn ' + (customer.closed ? 'btn-g' : 'btn-r');
+    $('stPaySec').hidden = customer.closed;
     $('stLimitSec').hidden = !canApprove();
     $('stLimit').value = customer.credit_limit || ''; $('stPhone').value = customer.phone || '';
     const isAdmin = USER && USER.role === 'admin';
@@ -1500,6 +1514,24 @@ async function openStatement(id) {
   }
 }
 function closeStatement() { $('statementOverlay').classList.remove('open'); STATEMENT_ID = null; }
+
+let STATEMENT_CLOSED = false;
+
+async function toggleAccountClosed() {
+  if (!requireOnline('close or reopen an account')) return;
+  const closing = !STATEMENT_CLOSED;
+  if (closing) {
+    const ok = await showConfirmModal('Close this account?', 'It disappears from the account list and can\'t be invoiced or paid into. ' +
+      'Its invoices and payments stay in the records, and you can reopen it from "Show closed accounts".');
+    if (!ok) return;
+  }
+  try {
+    await api('POST', '/customers/' + STATEMENT_ID + (closing ? '/close' : '/reopen'), {});
+    toast(closing ? '🔒 Account closed' : '🔓 Account reopened');
+    openStatement(STATEMENT_ID);
+    renderCreditPage();
+  } catch (e) { toast('⚠️ ' + e.message, true); }
+}
 
 async function recordPayment() {
   if (!requireOnline('record a payment')) return;

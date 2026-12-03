@@ -318,7 +318,7 @@
     db.payments.filter(p => !p.voided_at).forEach(p => { paid[p.customer_id] = (paid[p.customer_id] || 0) + p.amount; });
     return db.customers.map(c => {
       const invoiced = r2(inv[c.id] || 0), pd = r2(paid[c.id] || 0), balance = r2(invoiced - pd);
-      return { ...c, invoiced, paid: pd, balance, over_limit: !!(c.credit_limit && balance > c.credit_limit) };
+      return { ...c, invoiced, paid: pd, balance, over_limit: !!(c.credit_limit && balance > c.credit_limit), closed: !!c.closed_at };
     }).sort((a, b) => a.name.localeCompare(b.name));
   }
   function statement(db, cid) {
@@ -663,7 +663,7 @@
       const st = scope(pu, q.station), date = q.date || kenyaToday();
       return debtReceived(db, st, date);
     }
-    if (path === '/api/customers' && method === 'GET') return { customers: customers(db) };
+    if (path === '/api/customers' && method === 'GET') return { customers: customers(db).filter(c => q.closed === '1' || !c.closed) };
     if (path === '/api/customers' && method === 'POST') {
       const name = String(body.name || '').trim();
       if (!name) fail(400, "Enter the customer's name");
@@ -671,6 +671,17 @@
         credit_limit: ['manager', 'admin'].includes(pu.role) ? r2(num(body.credit_limit)) : 0, created_by: pu.username, created_at: nowIso() };
       db.customers.push(c);
       return { customer: customers(db).find(x => x.id === c.id) };
+    }
+    if ((m = path.match(/^\/api\/customers\/(\d+)\/(close|reopen)$/)) && method === 'POST') {
+      requireAdmin(pu);
+      const c = customers(db).find(x => x.id === +m[1]); if (!c) fail(404, 'Customer not found');
+      const raw = db.customers.find(x => x.id === +m[1]);
+      if (m[2] === 'close') {
+        if (c.closed) fail(409, 'This account is already closed');
+        if (Math.abs(c.balance) >= 0.01) fail(409, `${c.name} ${c.balance > 0 ? 'still owes' : 'is in credit by'} KES ${money(Math.abs(c.balance))} — the balance must be zero to close the account`);
+        raw.closed_at = nowIso(); raw.closed_by = pu.username;
+      } else { raw.closed_at = null; raw.closed_by = null; }
+      return { customer: customers(db).find(x => x.id === +m[1]) };
     }
     if ((m = path.match(/^\/api\/customers\/(\d+)(\/statement|\/payments)?$/))) {
       const cid = +m[1];
@@ -688,6 +699,7 @@
         if (amount <= 0) fail(400, 'Enter the amount paid');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(paid_on) || paid_on > kenyaToday()) fail(400, 'Check the payment date');
         const id = nextId(db, 'payment');
+        if ((db.customers.find(x => x.id === cid) || {}).closed_at) fail(409, 'This account is closed — an admin can reopen it');
         db.payments.push({ id, customer_id: cid, paid_on, amount, method: body.method || 'M-Pesa', reference: body.reference || '',
           station: scope(pu, body.station || null) || body.station || '', by_user: pu.username, at: nowIso(), voided_at: null });
         return { payment_id: id, ...statement(db, cid) };
