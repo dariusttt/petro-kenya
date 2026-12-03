@@ -1408,3 +1408,35 @@ class OneTimeCreditTest(ServerCase):
         self.admin.req("PUT", "/api/settings", {"credit_overdue_days": 0})          # 0 switches it off
         self.admin.req("POST", "/api/records", self.day("2026-10-09", [{**inv, "id": 3, "customer": "Old One"}]))
         self.assertEqual(overdue(), [])
+
+
+class CloseAccountTest(ServerCase):
+    def test_accounts_close_only_when_settled_and_reopen(self):
+        h = self.httpd.RequestHandlerClass
+        h.store.conn.execute("DELETE FROM customers"); h.store.conn.commit()
+        staff = Client(self.base).login("kisumu")
+        cid = self.admin.req("POST", "/api/customers", {"name": "Peter Otieno"})[1]["customer"]["id"]
+        inv = {"id": 1, "customer": "Peter Otieno", "customer_id": cid, "amount": 3000}
+        staff.req("POST", "/api/records", {**SAMPLE, "station": "Moiben Branch", "report_date": "2026-10-15", "invoices": [inv]})
+        self.assertEqual(staff.req("POST", "/api/customers/%d/close" % cid, {})[0], 403)          # admins only
+        status, res, _ = self.admin.req("POST", "/api/customers/%d/close" % cid, {})
+        self.assertEqual(status, 409)
+        self.assertIn("still owes KES 3,000.00", res["error"])
+        self.admin.req("POST", "/api/customers/%d/payments" % cid, {"amount": 3000, "method": "Cash"})
+        status, res, _ = self.admin.req("POST", "/api/customers/%d/close" % cid, {})
+        self.assertEqual((status, res["customer"]["closed"]), (200, True))
+        self.assertEqual(staff.req("GET", "/api/customers")[1]["customers"], [])                 # hidden
+        self.assertEqual(len(staff.req("GET", "/api/customers?closed=1")[1]["customers"]), 1)
+        self.assertEqual(len(staff.req("GET", "/api/customers/%d/statement" % cid)[1]["entries"]), 2)  # history kept
+        # no new invoices or payments on it; the day that already has its invoice still saves
+        new = {"id": 2, "customer": "Peter Otieno", "customer_id": cid, "amount": 500}
+        status, res, _ = staff.req("POST", "/api/records", {**SAMPLE, "station": "Moiben Branch", "report_date": "2026-10-14",
+                                                            "invoices": [{"id": 9, "customer": "Someone New", "amount": 100}, new]})
+        self.assertEqual(status, 409)
+        self.assertIn("closed", res["error"])
+        self.assertEqual(len(staff.req("GET", "/api/customers?closed=1")[1]["customers"]), 1)  # nothing half-made
+        self.assertEqual(staff.req("POST", "/api/customers/%d/payments" % cid, {"amount": 1})[0], 409)
+        self.assertEqual(staff.req("POST", "/api/records", {**SAMPLE, "station": "Moiben Branch",
+                                                            "report_date": "2026-10-15", "invoices": [inv]})[0], 200)
+        self.assertEqual(self.admin.req("POST", "/api/customers/%d/reopen" % cid, {})[1]["customer"]["closed"], False)
+        self.assertEqual(len(staff.req("GET", "/api/customers")[1]["customers"]), 1)

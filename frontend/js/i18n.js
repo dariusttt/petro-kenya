@@ -192,7 +192,9 @@ const SW = {
   // ── Record details ──
   'Fuel Sales': 'Mauzo ya Mafuta',
   'Pump Sales Meter Cross-Check': 'Ukaguzi wa Mita ya Mauzo', 'Branches (Admin)': 'Matawi (Msimamizi)', 'New branch name': 'Jina la tawi jipya',
-  'Add Branch': 'Ongeza Tawi', 'Unpaid Invoices': 'Ankara Ambazo Hazijalipwa', '— One-time customer —': '— Mteja wa mara moja —',
+  'Add Branch': 'Ongeza Tawi', 'Close Account': 'Funga Akaunti', 'Reopen Account': 'Fungua Akaunti Tena',
+  'Show closed accounts': 'Onyesha akaunti zilizofungwa', 'Hide closed accounts': 'Ficha akaunti zilizofungwa', 'Closed': 'Imefungwa',
+  'Close this account?': 'Funga akaunti hii?', 'Account closed': 'Akaunti imefungwa', 'Account reopened': 'Akaunti imefunguliwa tena', 'Unpaid Invoices': 'Ankara Ambazo Hazijalipwa', '— One-time customer —': '— Mteja wa mara moja —',
   'One-time': 'Mara moja', 'Days': 'Siku', 'Issued by': 'Imetolewa na', 'Car': 'Gari',
   'Every credit invoice has been paid.': 'Kila ankara ya mkopo imelipwa.',
   "Tap a row to record the payment. Payments clear each customer's oldest invoices first.": 'Bonyeza safu kurekodi malipo. Malipo hulipa ankara za zamani zaidi za kila mteja kwanza.',

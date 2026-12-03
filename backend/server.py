@@ -41,6 +41,7 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/prices?station=&date=    POST /api/prices (admin)   GET /api/prices/history
     GET|POST /api/customers   PUT /api/customers/<id> (manager, admin)
     GET    /api/customers/<id>/statement  POST /api/customers/<id>/payments
+    POST   /api/customers/<id>/close|reopen   (admin; closing needs a zero balance; GET /api/customers?closed=1 lists them)
     POST   /api/payments/<id>/void       (admin)
     GET    /api/alerts?all=1             POST /api/alerts/read {ids|all}   (manager, admin)
     GET|PUT /api/settings   POST /api/settings/test-email   (admin)
@@ -1753,14 +1754,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.OK, self.credit.received(station, date))
         if path == "/api/customers":
             if m == "GET":
-                return self._json(HTTPStatus.OK, {"customers": self.credit.list()})
+                rows = self.credit.list()
+                if q.get("closed") != "1":            # closed accounts only when asked for
+                    rows = [c for c in rows if not c["closed"]]
+                return self._json(HTTPStatus.OK, {"customers": rows})
             if m == "POST":
                 cust = self.credit.create(self._body(), user["username"], now_iso(),
                                           can_set_limit=user["role"] in ("manager", "admin"))
                 return self._json(HTTPStatus.CREATED, {"customer": cust})
-        mm = re.fullmatch(r"/api/customers/(\d+)(/statement|/payments)?", path)
+        mm = re.fullmatch(r"/api/customers/(\d+)(/statement|/payments|/close|/reopen)?", path)
         if mm:
             cid = int(mm.group(1))
+            if mm.group(2) in ("/close", "/reopen") and m == "POST":
+                self._require_admin(user)
+                return self._json(HTTPStatus.OK, {"customer": self.credit.set_closed(
+                    cid, mm.group(2) == "/close", user["username"], now_iso())})
             if not mm.group(2) and m == "PUT":
                 if user["role"] not in ("manager", "admin"):
                     raise ApiError(HTTPStatus.FORBIDDEN, "Only a manager or admin can change a customer account")

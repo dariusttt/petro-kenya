@@ -427,6 +427,9 @@ class Credit:
         cols = [r["name"] for r in store.conn.execute("PRAGMA table_info(customers)").fetchall()]
         if "one_time" not in cols:     # accounts made automatically for a one-off credit invoice
             store.conn.execute("ALTER TABLE customers ADD COLUMN one_time INTEGER NOT NULL DEFAULT 0")
+        for col in ("closed_at", "closed_by"):   # closed accounts: hidden and frozen, history kept
+            if col not in cols:
+                store.conn.execute("ALTER TABLE customers ADD COLUMN %s TEXT" % col)
         store.conn.commit()
 
     @staticmethod
@@ -507,17 +510,45 @@ class Credit:
             c["balance"] = r2(c["invoiced"] - c["paid"])
             c["over_limit"] = bool(c["credit_limit"] and c["balance"] > c["credit_limit"])
             c["one_time"] = bool(c.get("one_time"))
+            c["closed"] = bool(c.get("closed_at"))
         return rows
+
+    def set_closed(self, cid, closed, by, now):
+        """Close an account (only once nothing is owed either way) or reopen it. Closing never deletes:
+        the account's invoices and payments stay part of the records."""
+        c = self.get(cid)
+        if not c:
+            raise Error(HTTPStatus.NOT_FOUND, "Customer not found")
+        if closed:
+            if c["closed"]:
+                raise Error(HTTPStatus.CONFLICT, "This account is already closed")
+            if abs(c["balance"]) >= 0.01:
+                raise Error(HTTPStatus.CONFLICT, "%s %s KES %s — the balance must be zero to close the account" % (
+                    c["name"], "still owes" if c["balance"] > 0 else "is in credit by", "{:,.2f}".format(abs(c["balance"]))))
+        elif not c["closed"]:
+            raise Error(HTTPStatus.CONFLICT, "This account is open")
+        with self.store.lock:
+            self.store.conn.execute("UPDATE customers SET closed_at = ?, closed_by = ? WHERE id = ?",
+                                    (now if closed else None, by if closed else None, cid))
+            self.store.conn.commit()
+        return self.get(cid)
 
     def attach_invoices(self, rec, existing, user, now):
         """Every credit invoice must be owed by an account. One that doesn't name an account gets a
         one-time account (re-using the one it got on an earlier save of the same day). Each invoice
         also keeps who first issued it — taken from the saved day, never from the phone."""
         before = {str(i.get("id")): i for i in (existing or {}).get("invoices") or []}
+        # A closed account takes no new invoices (ones already on the day stay as they were)
+        closed = {c["id"]: c["name"] for c in self.list() if c["closed"]}
+        for inv in rec.get("invoices") or []:
+            cid = int(num(inv.get("customer_id")))
+            if cid in closed and cid != int(num((before.get(str(inv.get("id"))) or {}).get("customer_id"))):
+                raise Error(HTTPStatus.CONFLICT, "%s's credit account is closed — an admin can reopen it" % closed[cid])
         for inv in rec.get("invoices") or []:
             old = before.get(str(inv.get("id"))) or {}
             inv["issued_by"] = old.get("issued_by") or user["display_name"]
-            if num(inv.get("amount")) <= 0 or int(num(inv.get("customer_id"))):
+            cid = int(num(inv.get("customer_id")))
+            if num(inv.get("amount")) <= 0 or cid:
                 continue
             if int(num(old.get("customer_id"))):
                 inv["customer_id"] = int(num(old.get("customer_id")))
@@ -601,8 +632,11 @@ class Credit:
         return {"customer": cust, "entries": entries}
 
     def add_payment(self, cid, body, by, station, now, today):
-        if not self.get(cid):
+        cust = self.get(cid)
+        if not cust:
             raise Error(HTTPStatus.NOT_FOUND, "Customer not found")
+        if cust["closed"]:
+            raise Error(HTTPStatus.CONFLICT, "This account is closed — an admin can reopen it")
         amount = r2(num(body.get("amount")))
         if amount <= 0 or amount > 100_000_000:
             raise Error(HTTPStatus.BAD_REQUEST, "Enter the amount paid")

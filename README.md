@@ -86,6 +86,11 @@ add a volume mounted at `/data`, and set `PK_DB=/data/petrokenya.sqlite3`,
    **Credit invoice overdue** alert for the admin and the branch manager, checked every half hour; it
    clears itself once the invoice is paid.
 
+**Closing a credit account** (admin): open the customer and tap **🔒 Close Account**. It only works
+once the balance is zero. A closed account leaves the account list and the invoice picker and takes no
+new invoices or payments, but it's never deleted — its invoices and payments stay part of the records.
+**Show closed accounts** on the Credit page lists them, and **🔓 Reopen Account** brings one back.
+
 ## KRA: VAT and eTIMS
 
 - **VAT payable = output VAT − input VAT.** Output VAT is worked out from sales (prices include VAT).
