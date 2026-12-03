@@ -47,6 +47,7 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/reports/monthly?month=YYYY-MM&station=   (.csv for a download)
     GET    /api/reports/vat?month=YYYY-MM&station=       (.csv; managers and admins)   GET /api/tax-rates
     GET    /api/credit/received?station=&date=   (credit customers' payments at the station that day)
+    GET    /api/credit/unpaid?station=           (credit invoices not yet paid, oldest first)
     GET    /api/branding   (no sign-in: the company name)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
@@ -1328,6 +1329,12 @@ class Handler(BaseHTTPRequestHandler):
             return user["station"]
         return requested or None
 
+    def _check_overdue(self):
+        try:
+            self.alerts.sync_overdue(self.credit, now_iso(), today())
+        except Exception as e:  # pragma: no cover - an alert must never stop a save
+            self.log_message("Overdue check failed: %r", e)
+
     def _known_station(self, station):
         if not self.store.has_station(station):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Unknown branch — the admin adds branches under 👤 Account")
@@ -1394,6 +1401,8 @@ class Handler(BaseHTTPRequestHandler):
                                  "label": str(r.get("label") or "Receipt")[:60]})
         rec["receipts"] = receipts
         stamp_operator(rec, existing, user)
+        # Every credit invoice is owed by an account (a one-time account if none was chosen)
+        self.credit.attach_invoices(rec, existing, user, now_iso())
 
     def _own_record(self, user, rec_id, deleted=False):
         rec = self.store.get(rec_id, deleted=deleted)
@@ -1602,6 +1611,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._prepare_record(rec, existing, user)
                 saved, created = self.store.save(rec, by=user["username"])
                 self.alerts.sync_record(saved, now_iso())
+                self._check_overdue()
                 return self._json(HTTPStatus.CREATED if created else HTTPStatus.OK,
                                   {"created": created, "record": saved})
             if m == "DELETE":
@@ -1610,6 +1620,7 @@ class Handler(BaseHTTPRequestHandler):
                 count = self.store.delete_all(q.get("station"), by=user["username"])
                 for r in binned:
                     self.alerts.clear_record(r["id"], now_iso())
+                self._check_overdue()
                 return self._json(HTTPStatus.OK, {"deleted": count})
 
         mm = re.fullmatch(r"/api/records/(\d+)", path)
@@ -1627,6 +1638,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._prepare_record(rec, existing, user)
                 saved, _ = self.store.save(rec, rec_id=rec_id, by=user["username"])
                 self.alerts.sync_record(saved, now_iso())
+                self._check_overdue()
                 return self._json(HTTPStatus.OK, {"created": False, "record": saved})
             if m == "DELETE":
                 existing = self._own_record(user, rec_id)
@@ -1635,6 +1647,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._check_editable(user, existing["report_date"], existing)
                 self.store.delete(rec_id, by=user["username"])
                 self.alerts.clear_record(rec_id, now_iso())
+                self._check_overdue()
                 return self._json(HTTPStatus.OK, {"deleted": 1})
 
         # ── Day approval: managers (own branch) and admins approve; only admins reopen ──
@@ -1726,6 +1739,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, {"purged": 1})
 
         # ── Credit customer accounts ──
+        if path == "/api/credit/unpaid" and m == "GET":
+            station = self._station_scope(user, q.get("station"))
+            items = self.credit.unpaid(station, today())
+            return self._json(HTTPStatus.OK, {"invoices": items, "count": len(items),
+                                              "total": round(sum(i["unpaid"] for i in items), 2),
+                                              "overdue_days": self.settings.all()["credit_overdue_days"]})
         if path == "/api/credit/received" and m == "GET":
             station = self._station_scope(user, q.get("station"))
             date = q.get("date") or today()
@@ -1754,11 +1773,13 @@ class Handler(BaseHTTPRequestHandler):
                 if station and not self.store.has_station(station):
                     raise ApiError(HTTPStatus.BAD_REQUEST, "Unknown branch")
                 pid = self.credit.add_payment(cid, body, user["username"], station, now_iso(), today())
+                self._check_overdue()
                 return self._json(HTTPStatus.CREATED, {"payment_id": pid, **self.credit.statement(cid)})
         mm = re.fullmatch(r"/api/payments/(\d+)/void", path)
         if mm and m == "POST":
             self._require_admin(user)
             self.credit.void_payment(int(mm.group(1)), user["username"], now_iso())
+            self._check_overdue()
             return self._json(HTTPStatus.OK, {"ok": True})
 
         # ── Alerts: admins see every branch, managers their own ──
@@ -1912,6 +1933,18 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = _dispatch
 
 
+def start_overdue_checks(handler, every=1800):
+    """Credit invoices become overdue with the passing of days, not only when something is saved."""
+    def loop():
+        while True:
+            try:
+                handler.alerts.sync_overdue(handler.credit, now_iso(), today())
+            except Exception as e:  # pragma: no cover - keep checking
+                sys.stderr.write("Overdue check failed: %r\n" % e)
+            time.sleep(every)
+    threading.Thread(target=loop, daemon=True, name="overdue").start()
+
+
 def stamp_operator(rec, existing, user):
     """The day's operator is whoever first saved that day's sales; later saves only note who
     changed it. Names always come from the signed-in account, never from the form."""
@@ -2034,6 +2067,7 @@ def main():
         return cli(sys.argv[1:])
     httpd = make_server()
     httpd.RequestHandlerClass.backups.start()      # nightly backups (and backup emails)
+    start_overdue_checks(httpd.RequestHandlerClass)
     host, port = httpd.server_address[:2]
     shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host
     print(f"⛽ PetroKenya running at http://{shown}:{port}")
