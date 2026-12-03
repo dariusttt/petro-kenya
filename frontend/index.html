@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="PetroKenya">
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/styles.css?v=26">
+<link rel="stylesheet" href="css/styles.css?v=27">
 </head>
 <body>
 
@@ -315,6 +315,8 @@
           <div class="ig" style="grid-column:1/-1"><label>Account / Customer Name</label>
             <input type="text" id="fCreditCust" placeholder="e.g. Nairobi Bus Services Ltd"></div>
         </div>
+        <!-- Credit customers paying off their accounts here today (recorded on the 💳 Credit page) -->
+        <div id="debtRx" class="mp-received" hidden></div>
       </div>
     </div>
     <div class="box" style="margin-bottom:16px">
@@ -954,6 +956,7 @@
       <div class="m-row"><span>Cash</span><span id="rdCash">—</span></div>
       <div class="m-row"><span>Credit</span><span id="rdCredit">—</span></div>
       <div class="m-row"><span>Card</span><span id="rdCard">—</span></div>
+      <div class="m-row" id="rdDebtRow" hidden><span>↳ Includes paid on credit accounts</span><span id="rdDebt">—</span></div>
       <div class="m-row" style="border-top:1px solid var(--brd);margin-top:4px;padding-top:6px">
         <span><b>Total Collected</b></span><span id="rdTotalCollected">—</span>
       </div>
@@ -1310,10 +1313,12 @@
       <div class="g4">
         <div class="ig"><label for="payAmount">Amount (KES)</label><input type="number" id="payAmount" step="0.01"></div>
         <div class="ig"><label for="payMethod">Method</label>
-          <select id="payMethod"><option>M-Pesa</option><option>Cash</option><option>Bank transfer</option><option>Cheque</option></select></div>
+          <select id="payMethod"><option>M-Pesa</option><option>Cash</option><option>Card</option><option>Bank transfer</option><option>Cheque</option></select></div>
         <div class="ig"><label for="payRef">Reference</label><input type="text" id="payRef" placeholder="e.g. RGK7ABC123"></div>
         <div class="ig"><label for="payDate">Date</label><input type="date" id="payDate"></div>
       </div>
+      <div class="m-sub" style="margin:8px 0 0">Cash, M-Pesa and card payments count in this branch's money check for that
+        day (<span id="payBranch" translate="no">—</span>). Bank transfers and cheques don't go through the till, so they don't.</div>
       <div class="actions" style="margin-top:10px"><button class="btn btn-g btn-sm" onclick="recordPayment()">💾 Record Payment</button></div>
     </div>
     <div class="m-sec" id="stLimitSec" hidden>
@@ -1346,7 +1351,7 @@
 
 <div id="toast"></div>
 
-<script src="js/i18n.js?v=26"></script>
-<script src="js/app.js?v=26"></script>
+<script src="js/i18n.js?v=27"></script>
+<script src="js/app.js?v=27"></script>
 </body>
 </html>

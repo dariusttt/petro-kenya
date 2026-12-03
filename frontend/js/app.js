@@ -666,6 +666,35 @@ async function changePassword() {
   } catch (e) { toast('⚠️ ' + e.message, true); }
 }
 
+// ── Credit customers who paid off their accounts at this branch on this day ──
+let DEBT_DAY = null;   // { station, date, payments, count, total }
+
+async function loadDebtPayments() {
+  const station = sv('fStation'), date = sv('fDate');
+  if (!USER || !station || !date || !ONLINE) { renderDebtPayments(); return; }
+  try {
+    const res = await api('GET', '/credit/received?station=' + encodeURIComponent(station) + '&date=' + date);
+    if (sv('fStation') !== station || sv('fDate') !== date) return;
+    DEBT_DAY = { station, date, ...res };
+  } catch (e) { /* offline: keep what we had */ }
+  renderDebtPayments();
+  calc();
+}
+
+function renderDebtPayments() {
+  const box = $('debtRx');
+  const d = DEBT_DAY && DEBT_DAY.station === sv('fStation') && DEBT_DAY.date === sv('fDate') ? DEBT_DAY : null;
+  if (!d || !d.count) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<div class="mp-head"><span>💵 Paid on credit accounts today:</span>
+      <span class="mp-total">KES ${fmt(d.total)}</span><span style="color:var(--mut)">(${d.count} payment${d.count === 1 ? '' : 's'})</span></div>
+    <div class="m-sub" style="margin:6px 0 0">This money is in today's cash / M-Pesa / card but isn't today's sales — the check below allows for it.</div>
+    <details><summary>Show who paid</summary>
+      ${d.payments.map(p => `<div class="m-row"><span translate="no">${esc(p.customer)} · ${esc(p.method)}${p.reference ? ' · ' + esc(p.reference) : ''}</span>
+        <span>KES ${fmt(p.amount)}</span></div>`).join('')}
+    </details>`;
+}
+
 // ── M-Pesa: payments Safaricom reported for the branch and day on screen ──────
 let MP_DAY = null;   // { station, date, payments, count, total }
 
@@ -1021,7 +1050,10 @@ function compute() {
   const mpesa = fv('fMpesa'), cash = fv('fCash');
   const credit = fv('fCredit'), card = fv('fCard');
   const collected = r2(mpesa + cash + credit + card);
-  const variance  = r2(grossRev - collected);
+  // Credit customers paying off their accounts here today put extra money in the till (or on the
+  // till number) that isn't today's sales (same rule as the server)
+  const debtIn    = DEBT_DAY && DEBT_DAY.station === sv('fStation') && DEBT_DAY.date === sv('fDate') ? DEBT_DAY.total : 0;
+  const variance  = r2(grossRev + debtIn - collected);
   const mpesaPct  = grossRev > 0 ? r2(mpesa / grossRev * 100) : 0;
   const cashPct   = grossRev > 0 ? r2(cash  / grossRev * 100) : 0;
   const otherPct  = grossRev > 0 ? r2((credit+card) / grossRev * 100) : 0;
@@ -1061,7 +1093,7 @@ function compute() {
     pDipVariance,dDipVariance,kDipVariance,
     pDipHasData,dDipHasData,kDipHasData,
     grossRev,totalFC,totalExp,totalCost,netProfit,profitMgn,revPerL,profitPerL,
-    mpesa,cash,credit,card,collected,variance,mpesaPct,cashPct,otherPct,tillBal,
+    mpesa,cash,credit,card,collected,variance,debtIn,mpesaPct,cashPct,otherPct,tillBal,
     exVat,outputVAT,totalTax,
     vatRate,inputVat,inputVatRisk,etims,etimsGap
   };
@@ -1204,10 +1236,10 @@ function updateUI() {
   const vb = $('varBar');
   if (Math.abs(c.variance) < 0.5) {
     vb.className = 'var-bar ok';
-    vb.textContent = `✅ Sales vs Collected: Balanced (KES ${fmt(c.variance)})`;
+    vb.textContent = `✅ Sales vs Collected: Balanced (KES ${fmt(c.variance)})` + (c.debtIn ? ` · incl. KES ${fmt(c.debtIn)} paid on credit accounts` : '');
   } else if (Math.abs(c.variance) < 10000) {
     vb.className = 'var-bar warn';
-    vb.textContent = `⚠️ Variance: KES ${fmt(c.variance)} — Check credit/card entries`;
+    vb.textContent = `⚠️ Variance: KES ${fmt(c.variance)} — Check credit/card entries` + (c.debtIn ? ` (KES ${fmt(c.debtIn)} paid on credit accounts is expected too)` : '');
   } else {
     vb.className = 'var-bar bad';
     vb.textContent = `🚨 Large Variance: KES ${fmt(c.variance)} — Investigate discrepancy`;
@@ -1414,6 +1446,7 @@ let STATEMENT_ID = null;
 async function openStatement(id) {
   STATEMENT_ID = id;
   $('payDate').value = todayLocal(); $('payDate').max = todayLocal();
+  $('payBranch').textContent = sv('fStation') || '—';
   $('stBody').innerHTML = '<tr><td colspan="6">Loading…</td></tr>';
   $('statementOverlay').classList.add('open');
   try {
@@ -1445,6 +1478,7 @@ async function recordPayment() {
       method: sv('payMethod'), reference: sv('payRef'), paid_on: sv('payDate'), station: sv('fStation') });
     ['payAmount','payRef'].forEach(id => $(id).value = '');
     toast('💵 Payment recorded');
+    loadDebtPayments();
     openStatement(STATEMENT_ID);
     renderCreditPage();
   } catch (e) { toast('⚠️ ' + e.message, true); }
@@ -1737,7 +1771,7 @@ function showPage(name) {
     if (page === 'credit') renderCreditPage();
     if (page === 'report') renderReport();
     if (page === 'exp') loadCustomers();
-    if (page === 'pay') loadMpesaPayments();
+    if (page === 'pay') { loadMpesaPayments(); loadDebtPayments(); }
   }
   window.scrollTo(0, 0);
 }
@@ -1881,6 +1915,7 @@ function loadRecordForDateAndStation() {
   }
   applyOwnerPrices();
   loadMpesaPayments();
+  loadDebtPayments();
 }
 
 // ── Opening readings: today's openings should equal the previous saved day's closings ─
@@ -2713,6 +2748,9 @@ function openDetail(evt, id) {
   $('rdCredit').textContent = 'KES ' + fmt(num(r.credit_amount));
   $('rdCard').textContent   = 'KES ' + fmt(num(r.card_amount));
   $('rdTotalCollected').textContent = 'KES ' + fmt(collected);
+  $('rdDebtRow').hidden = !num(r.debt_collected);
+  $('rdDebt').textContent = num(r.debt_collected)
+    ? `KES ${fmt(num(r.debt_collected))} (${r.debt_collected_count} payment${r.debt_collected_count === 1 ? '' : 's'})` : '';
 
   // Credit invoices (only show section if any exist)
   const invSec = $('rdInvoiceSec'), invList = $('rdInvoiceItems');

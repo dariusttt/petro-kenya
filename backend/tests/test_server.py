@@ -699,6 +699,34 @@ class BusinessTest(ServerCase):
         self.assertEqual([a for a in self.admin.req("GET", "/api/alerts")[1]["alerts"] if a["kind"] == "low_stock"], [])
         self.assertEqual(self.admin.req("POST", "/api/settings/test-email", {})[0], 400)  # no addresses yet
 
+    def test_fuel_on_credit_one_day_and_paid_off_another(self):
+        staff = Client(self.base).login("kisumu")                                  # Moiben Branch
+        cid = staff.req("POST", "/api/customers", {"name": "Jane Wambui"})[1]["customer"]["id"]
+        sales = 29550                                                               # SAMPLE's sales
+        # Day 1: fuels KES 9,000 on credit — the till holds the rest
+        day1 = {**SAMPLE, "station": "Moiben Branch", "report_date": "2026-10-14", "credit_amount": 9000,
+                "mpesa_amount": 20000, "cash_amount": sales - 20000 - 9000,
+                "invoices": [{"customer": "Jane Wambui", "customer_id": cid, "amount": 9000, "invoiceNo": "INV-9"}]}
+        self.assertEqual(staff.req("POST", "/api/records", day1)[1]["record"]["collection_variance"], 0)
+        # Day 2: pays KES 5,000 cash at the pump (plus a bank transfer and a payment at another branch,
+        # which never reach this till)
+        pay = lambda amt, method, **kw: staff.req("POST", "/api/customers/%d/payments" % cid,
+                                                  {"amount": amt, "method": method, "paid_on": "2026-10-15", **kw})
+        cash_pid = pay(5000, "Cash")[1]["payment_id"]
+        pay(3000, "Bank transfer")
+        self.admin.req("POST", "/api/customers/%d/payments" % cid,
+                       {"amount": 2000, "method": "M-Pesa", "paid_on": "2026-10-15", "station": "Ngeria Branch"})
+        got = staff.req("GET", "/api/credit/received?date=2026-10-15")[1]
+        self.assertEqual((got["total"], got["count"], got["payments"][0]["customer"]), (5000, 1, "Jane Wambui"))
+        day2 = {**SAMPLE, "station": "Moiben Branch", "report_date": "2026-10-15",
+                "mpesa_amount": 20000, "cash_amount": sales - 20000 + 5000}           # the till has the 5,000 too
+        rec = staff.req("POST", "/api/records", day2)[1]["record"]
+        self.assertEqual((rec["debt_collected"], rec["debt_collected_count"], rec["collection_variance"]), (5000, 1, 0))
+        # if that payment is voided, the extra 5,000 in the till shows as over
+        self.admin.req("POST", "/api/payments/%d/void" % cash_pid, {})
+        rec = staff.req("POST", "/api/records", day2)[1]["record"]
+        self.assertEqual((rec["debt_collected"], rec["collection_variance"]), (0, -5000))
+
     def test_credit_accounts_balance_from_invoices_and_payments(self):
         staff = Client(self.base).login("kisumu")
         cust = staff.req("POST", "/api/customers", {"name": "Peter Otieno", "company": "Matatu Sacco",
