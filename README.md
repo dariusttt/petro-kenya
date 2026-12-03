@@ -68,6 +68,15 @@ be wiped on every restart. Each push to the chosen branch redeploys automaticall
 add a volume mounted at `/data`, and set `PK_DB=/data/petrokenya.sqlite3`,
 `PK_ADMIN_USER`, `PK_ADMIN_PASSWORD`, `PK_SECURE_COOKIE=1` and `PK_TRUST_PROXY=1`.
 
+## Fuelling now, paying later (credit customers)
+
+1. **The day they fuel:** add a **credit invoice** for the customer (Expenses page). The fuel counts as
+   sold, the amount goes in **Credit Sales**, and that day's money check doesn't expect cash for it.
+2. **The day they pay:** open the customer on **💳 Credit → Record a Payment**. Their balance drops,
+   and a payment by **cash, M-Pesa or card** at the station is counted in *that* day's money check for
+   the branch on screen, so the extra money in the till doesn't show as "over". The Payments page shows
+   "Paid on credit accounts today". Bank transfers and cheques never reach the till, so they aren't counted.
+
 ## KRA: VAT and eTIMS
 
 - **VAT payable = output VAT − input VAT.** Output VAT is worked out from sales (prices include VAT).

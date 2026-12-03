@@ -92,7 +92,8 @@
       total_rtt: r2(PUMPS.reduce((t, [id]) => t + Math.max(0, num(raw[pf(id, 'rtt')])), 0)),
       total_litres: totalL, gas_lube_revenue: gasLube, gross_revenue: gross, total_fuel_cost: totalFC,
       exp_misc: expMisc, total_expenses: totalExp, total_cost: r2(totalFC + totalExp), net_profit: net,
-      profit_margin: gross > 0 ? r2(net / gross * 100) : 0, collected, collection_variance: r2(gross - collected),
+      profit_margin: gross > 0 ? r2(net / gross * 100) : 0, collected, debt_collected: num(raw.debt_collected),
+      collection_variance: r2(gross + num(raw.debt_collected) - collected),
       output_vat: vat, taxable_sales: exVat, vat_rate: vr,
       input_vat: r2(inVat), input_vat_at_risk: r2(inRisk), vat_payable: r2(vat - inVat), total_tax: r2(vat - inVat),
       etims_gap: num(raw.etims_sales) > 0 ? r2(gross - num(raw.etims_sales)) : 0,
@@ -160,7 +161,16 @@
     ...PUMPS.filter(([, f]) => hasPumps(prev, f)).flatMap(([id]) => [[pf(id, 'open'), pf(id, 'close')], [pf(id, 'sales_open'), pf(id, 'sales_close')]]),
     ...FUELS.filter(f => !hasPumps(prev, f)).flatMap(f => [[f + '_open', f + '_close'], [f + '_sales_open', f + '_sales_close']]),
     ...FUELS.map(f => [f + '_dip_open', f + '_dip_close'])];
+  // Credit customers paying off their accounts at the station (cash, M-Pesa, card) on a day
+  function debtReceived(db, station, date) {
+    const list = (db.payments || []).filter(p => !p.voided_at && p.station === station && p.paid_on === date && ['M-Pesa', 'Cash', 'Card'].includes(p.method))
+      .map(p => ({ id: p.id, amount: p.amount, method: p.method, reference: p.reference || '',
+        customer: ((db.customers || []).find(c => c.id === p.customer_id) || {}).name || 'Customer' }));
+    return { payments: list, count: list.length, total: r2(list.reduce((t, p) => t + p.amount, 0)) };
+  }
   function prepare(db, rec, existing, user) {
+    const paid = debtReceived(db, rec.station, rec.report_date);
+    rec.debt_collected = paid.total; rec.debt_collected_count = paid.count;
     const prices = effectivePrices(db, rec.station, rec.report_date);
     if (user && user.role === 'staff') {      // staff never see or send cost prices
       const from = existing || previous(db, rec.station, rec.report_date) || {};
@@ -300,6 +310,7 @@
     ['input_vat', 'Input VAT, eTIMS invoices (KES)'], ['total_tax', 'VAT payable (KES)'], ['etims_sales', 'Declared on eTIMS (KES)'], ['mpesa_amount', 'M-Pesa (KES)'],
     ['cash_amount', 'Cash (KES)'], ['card_amount', 'Card (KES)'], ['credit_amount', 'Credit sales (KES)'],
     ['collection_variance', 'Sales not collected (KES)'], ['attendant_shortage_total', 'Attendant shortages (KES)'],
+    ['debt_collected', 'Paid on credit accounts at the station (KES)'],
     ['petrol_delivered', 'Petrol delivered (L)'], ['diesel_delivered', 'Diesel delivered (L)'], ['kero_delivered', 'Kerosene delivered (L)'],
     ['delivery_shortfall_litres', 'Delivery shortfall (L)'], ['dip_variance_total', 'Dip variance (L)']];
   function monthly(recs, month) {
@@ -610,6 +621,10 @@
         .sort((a, b) => b.effective_from.localeCompare(a.effective_from) || b.id - a.id).slice(0, 200) };
     }
 
+    if (path === '/api/credit/received') {
+      const st = scope(pu, q.station), date = q.date || kenyaToday();
+      return debtReceived(db, st, date);
+    }
     if (path === '/api/customers' && method === 'GET') return { customers: customers(db) };
     if (path === '/api/customers' && method === 'POST') {
       const name = String(body.name || '').trim();

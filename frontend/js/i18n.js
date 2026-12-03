@@ -192,7 +192,10 @@ const SW = {
   // ── Record details ──
   'Fuel Sales': 'Mauzo ya Mafuta',
   'Pump Sales Meter Cross-Check': 'Ukaguzi wa Mita ya Mauzo', 'Branches (Admin)': 'Matawi (Msimamizi)', 'New branch name': 'Jina la tawi jipya',
-  'Add Branch': 'Ongeza Tawi', 'Company': 'Kampuni',
+  'Add Branch': 'Ongeza Tawi', 'Paid on credit accounts today:': 'Yaliyolipwa kwenye akaunti za mkopo leo:',
+  'Show who paid': 'Onyesha waliolipa', 'Includes paid on credit accounts': 'Inajumuisha yaliyolipwa kwenye akaunti za mkopo',
+  "This money is in today's cash / M-Pesa / card but isn't today's sales — the check below allows for it.":
+    'Pesa hii iko kwenye pesa taslimu / M-Pesa / kadi ya leo lakini si mauzo ya leo — ukaguzi ulio chini unaizingatia.', 'Company': 'Kampuni',
   "Your company's name shows at the top of the app, on the sign-in screen and on reports, for everyone who uses it.":
     'Jina la kampuni yako huonekana juu ya programu, kwenye skrini ya kuingia na kwenye ripoti, kwa kila anayeitumia.',
   'Not set — PetroKenya shows at the top': 'Halijawekwa — PetroKenya huonekana juu', 'Company name cleared': 'Jina la kampuni limeondolewa', 'KRA Tax — VAT & eTIMS': 'Kodi ya KRA — VAT na eTIMS', "Today's VAT, the eTIMS check, and the monthly summary for your iTax VAT return": 'VAT ya leo, ukaguzi wa eTIMS, na muhtasari wa mwezi wa marejesho ya VAT kwenye iTax', "Today's VAT": 'VAT ya Leo', 'eTIMS Check': 'Ukaguzi wa eTIMS', 'VAT Payable': 'VAT Inayolipwa',

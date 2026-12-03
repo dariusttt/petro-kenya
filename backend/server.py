@@ -46,6 +46,7 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET|PUT /api/settings   POST /api/settings/test-email   (admin)
     GET    /api/reports/monthly?month=YYYY-MM&station=   (.csv for a download)
     GET    /api/reports/vat?month=YYYY-MM&station=       (.csv; managers and admins)   GET /api/tax-rates
+    GET    /api/credit/received?station=&date=   (credit customers' payments at the station that day)
     GET    /api/branding   (no sign-in: the company name)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
@@ -349,7 +350,10 @@ def compute(raw):
         "revenue_per_litre": r2(grossRev / totalL) if totalL > 0 else 0,
         "profit_per_litre": r2(netProfit / totalL) if totalL > 0 else 0,
         "collected": collected,
-        "collection_variance": r2(grossRev - collected),
+        # Money that should be there: sales not sold on credit, plus what credit customers paid
+        # off their accounts at the station today (cash, M-Pesa, card)
+        "debt_collected": g("debt_collected"),
+        "collection_variance": r2(grossRev + g("debt_collected") - collected),
         "till_balance": r2(cash + g("float_amount") - g("banked_amount")),
         "taxable_sales": exVat,
         "output_vat": outputVAT,
@@ -1376,6 +1380,9 @@ class Handler(BaseHTTPRequestHandler):
         # What Safaricom reported for this branch and day, to check the typed M-Pesa total against
         received = self.mpesa.payments(rec["station"], rec["report_date"])
         rec["mpesa_received"], rec["mpesa_received_count"] = received["total"], received["count"]
+        # Credit customers who paid off their accounts here today, in the till or on the till number
+        paid = self.credit.received(rec["station"], rec["report_date"])
+        rec["debt_collected"], rec["debt_collected_count"] = paid["total"], paid["count"]
         rec["opening_mismatches"] = opening_mismatches(
             rec, self.store.previous(rec["station"], rec["report_date"]))
         # Receipt photos must be real uploads from the same branch
@@ -1719,6 +1726,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, {"purged": 1})
 
         # ── Credit customer accounts ──
+        if path == "/api/credit/received" and m == "GET":
+            station = self._station_scope(user, q.get("station"))
+            date = q.get("date") or today()
+            if not station or not DATE_RE.match(date):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "station and date are required")
+            return self._json(HTTPStatus.OK, self.credit.received(station, date))
         if path == "/api/customers":
             if m == "GET":
                 return self._json(HTTPStatus.OK, {"customers": self.credit.list()})

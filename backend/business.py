@@ -469,6 +469,21 @@ class Credit:
                 return c
         return None
 
+    # Payments that go into the station's own money that day (not bank transfers or cheques)
+    AT_STATION = ("M-Pesa", "Cash", "Card")
+
+    def received(self, station, date):
+        """Credit customers' payments made at this branch on this day by cash, M-Pesa or card. The day's
+        money check expects them on top of that day's sales."""
+        with self.store.lock:
+            rows = self.store.conn.execute(
+                "SELECT p.id, p.amount, p.method, p.reference, c.name AS customer FROM credit_payments p "
+                "JOIN customers c ON c.id = p.customer_id WHERE p.station = ? AND p.paid_on = ? "
+                "AND p.voided_at IS NULL AND p.method IN (?, ?, ?) ORDER BY p.id",
+                (station, date) + self.AT_STATION).fetchall()
+        items = [dict(r) for r in rows]
+        return {"payments": items, "count": len(items), "total": r2(sum(p["amount"] for p in items))}
+
     def statement(self, cid):
         cust = self.get(cid)
         if not cust:
@@ -530,6 +545,7 @@ REPORT_FIELDS = [
     ("mpesa_amount", "M-Pesa (KES)"), ("cash_amount", "Cash (KES)"), ("card_amount", "Card (KES)"),
     ("credit_amount", "Credit sales (KES)"), ("collection_variance", "Sales not collected (KES)"),
     ("attendant_shortage_total", "Attendant shortages (KES)"),
+    ("debt_collected", "Paid on credit accounts at the station (KES)"),
     ("petrol_delivered", "Petrol delivered (L)"), ("diesel_delivered", "Diesel delivered (L)"),
     ("kero_delivered", "Kerosene delivered (L)"), ("delivery_shortfall_litres", "Delivery shortfall (L)"),
     ("dip_variance_total", "Dip variance (L)"), ("total_rtt", "Returned to tank, RTT (L)"),
