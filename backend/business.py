@@ -43,6 +43,7 @@ DEFAULT_SETTINGS = {
     "mpesa_mismatch_kes": 100,       # typed M-Pesa total differs this much from what Safaricom reported
     "rtt_alert_litres": 20,          # a pump had more than this returned to tank (RTT) in a day
     "etims_gap_kes": 500,            # sales declared on eTIMS fall this much short of pump sales
+    "credit_overdue_days": 7,        # a credit invoice still unpaid after this many days (0 = no alert)
     "vat_rate_pct": 16,              # VAT rate in force (check KRA's current rate)
     "company_name": "",              # shown at the top of the app, the sign-in screen and reports
 }
@@ -252,6 +253,7 @@ ALERT_TITLES = {
     "attendant_shortage": "Attendant short", "opening_mismatch": "Opening readings changed",
     "short_delivery": "Short delivery", "mpesa_mismatch": "M-Pesa doesn't match Safaricom",
     "rtt": "Large return to tank (RTT)", "etims_short": "eTIMS sales declared short",
+    "credit_overdue": "Credit invoice overdue",
 }
 
 
@@ -287,7 +289,8 @@ class Alerts:
         new = []
         with self.store.lock:
             rows = self.store.conn.execute(
-                "SELECT * FROM alerts WHERE record_id = ? AND cleared_at IS NULL", (rec["id"],)).fetchall()
+                "SELECT * FROM alerts WHERE record_id = ? AND cleared_at IS NULL AND kind != 'credit_overdue'",
+                (rec["id"],)).fetchall()
             open_keys = {}
             for row in rows:
                 ident = (row["kind"], row["key"])
@@ -308,6 +311,44 @@ class Alerts:
             self.store.conn.commit()
         if new:
             self.email(new, rec)
+        return new
+
+    def sync_overdue(self, credit, now, today):
+        """Raise an alert for each credit invoice still unpaid after the set number of days, and clear
+        the ones that have since been paid (or whose day was binned)."""
+        days = int(num(self.settings.all()["credit_overdue_days"]))
+        due = {}
+        if days > 0:
+            for inv in credit.unpaid(today=today):
+                if inv["age_days"] >= days:
+                    key = "%s:%s" % (inv["record_id"], inv["invoice_id"])
+                    due[key] = (inv, "%s%s owes KES %s of invoice %s from %s — %d days unpaid; issued by %s — %s" % (
+                        inv["customer"], " (%s)" % inv["car_reg"] if inv["car_reg"] else "",
+                        "{:,.2f}".format(inv["unpaid"]), inv["invoice_no"] or "(no number)", nice_date(inv["date"]),
+                        inv["age_days"], inv["issued_by"] or "unknown", inv["station"]))
+        new = []
+        with self.store.lock:
+            rows = self.store.conn.execute(
+                "SELECT * FROM alerts WHERE kind = 'credit_overdue' AND cleared_at IS NULL").fetchall()
+            open_keys = set()
+            for row in rows:
+                if row["key"] in due:
+                    open_keys.add(row["key"])
+                    msg = due[row["key"]][1]
+                    if row["message"] != msg:
+                        self.store.conn.execute("UPDATE alerts SET message = ? WHERE id = ?", (msg, row["id"]))
+                else:
+                    self.store.conn.execute("UPDATE alerts SET cleared_at = ? WHERE id = ?", (now, row["id"]))
+            for key, (inv, msg) in due.items():
+                if key not in open_keys:
+                    cur = self.store.conn.execute(
+                        "INSERT INTO alerts (record_id, station, report_date, kind, key, message, created_at)"
+                        " VALUES (?, ?, ?, 'credit_overdue', ?, ?, ?)",
+                        (inv["record_id"], inv["station"], inv["date"], key, msg, now))
+                    new.append({"id": cur.lastrowid, "kind": "credit_overdue", "message": msg, "station": inv["station"]})
+            self.store.conn.commit()
+        for station in sorted({a["station"] for a in new}):
+            self.email([a for a in new if a["station"] == station], {"station": station})
         return new
 
     def clear_record(self, rec_id, now):
@@ -383,6 +424,9 @@ class Credit:
                 voided_by   TEXT
             );
         """)
+        cols = [r["name"] for r in store.conn.execute("PRAGMA table_info(customers)").fetchall()]
+        if "one_time" not in cols:     # accounts made automatically for a one-off credit invoice
+            store.conn.execute("ALTER TABLE customers ADD COLUMN one_time INTEGER NOT NULL DEFAULT 0")
         store.conn.commit()
 
     @staticmethod
@@ -436,7 +480,8 @@ class Credit:
                 cid = int(num(inv.get("customer_id")))
                 if cid:
                     out.append({"customer_id": cid, "date": row["report_date"], "station": row["station"],
-                                "record_id": row["id"], "invoice_no": inv.get("invoiceNo") or "",
+                                "record_id": row["id"], "invoice_id": inv.get("id"),
+                                "issued_by": inv.get("issued_by") or "", "invoice_no": inv.get("invoiceNo") or "",
                                 "fuel": inv.get("fuelType") or "", "car_reg": inv.get("carReg") or "",
                                 "amount": r2(num(inv.get("amount")))})
         return out
@@ -461,7 +506,59 @@ class Credit:
             c["paid"] = r2(paid.get(c["id"], 0))
             c["balance"] = r2(c["invoiced"] - c["paid"])
             c["over_limit"] = bool(c["credit_limit"] and c["balance"] > c["credit_limit"])
+            c["one_time"] = bool(c.get("one_time"))
         return rows
+
+    def attach_invoices(self, rec, existing, user, now):
+        """Every credit invoice must be owed by an account. One that doesn't name an account gets a
+        one-time account (re-using the one it got on an earlier save of the same day). Each invoice
+        also keeps who first issued it — taken from the saved day, never from the phone."""
+        before = {str(i.get("id")): i for i in (existing or {}).get("invoices") or []}
+        for inv in rec.get("invoices") or []:
+            old = before.get(str(inv.get("id"))) or {}
+            inv["issued_by"] = old.get("issued_by") or user["display_name"]
+            if num(inv.get("amount")) <= 0 or int(num(inv.get("customer_id"))):
+                continue
+            if int(num(old.get("customer_id"))):
+                inv["customer_id"] = int(num(old.get("customer_id")))
+                continue
+            name = " ".join(str(inv.get("customer") or "").split())[:80] or "One-time customer"
+            phone = " ".join(str(inv.get("phone") or "").split())[:30]
+            with self.store.lock:
+                match = self.store.conn.execute(
+                    "SELECT id FROM customers WHERE lower(name) = lower(?) AND phone = ? AND phone != '' ORDER BY id LIMIT 1",
+                    (name, phone)).fetchone() if phone else None
+                if match:
+                    inv["customer_id"] = match["id"]
+                    continue
+                cur = self.store.conn.execute(
+                    "INSERT INTO customers (name, company, phone, credit_limit, created_by, created_at, one_time)"
+                    " VALUES (?, ?, ?, 0, ?, ?, 1)",
+                    (name, " ".join(str(inv.get("company") or "").split())[:120], phone, user["username"], now))
+                self.store.conn.commit()
+            inv["customer_id"] = cur.lastrowid
+
+    def unpaid(self, station=None, today=None):
+        """Credit invoices not yet paid, oldest first. Payments clear each customer's oldest invoices
+        first."""
+        today = today or datetime.now(KENYA).strftime("%Y-%m-%d")
+        customers = {c["id"]: c for c in self.list()}
+        paid = {}
+        for p in self._payments():
+            paid[p["customer_id"]] = paid.get(p["customer_id"], 0) + p["amount"]
+        out = []
+        for inv in sorted(self._invoices(), key=lambda i: (i["date"], i["record_id"], str(i["invoice_id"]))):
+            cid = inv["customer_id"]
+            covered = min(paid.get(cid, 0), inv["amount"])
+            paid[cid] = paid.get(cid, 0) - covered
+            left = r2(inv["amount"] - covered)
+            if left <= 0.005 or cid not in customers or (station and inv["station"] != station):
+                continue
+            c = customers[cid]
+            age = (datetime.strptime(today, "%Y-%m-%d") - datetime.strptime(inv["date"], "%Y-%m-%d")).days
+            out.append({**inv, "unpaid": left, "age_days": age, "customer": c["name"], "phone": c["phone"],
+                        "one_time": c["one_time"]})
+        return out
 
     def get(self, cid):
         for c in self.list():

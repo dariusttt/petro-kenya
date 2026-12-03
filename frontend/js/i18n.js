@@ -192,7 +192,13 @@ const SW = {
   // ── Record details ──
   'Fuel Sales': 'Mauzo ya Mafuta',
   'Pump Sales Meter Cross-Check': 'Ukaguzi wa Mita ya Mauzo', 'Branches (Admin)': 'Matawi (Msimamizi)', 'New branch name': 'Jina la tawi jipya',
-  'Add Branch': 'Ongeza Tawi', 'Paid on credit accounts today:': 'Yaliyolipwa kwenye akaunti za mkopo leo:',
+  'Add Branch': 'Ongeza Tawi', 'Unpaid Invoices': 'Ankara Ambazo Hazijalipwa', '— One-time customer —': '— Mteja wa mara moja —',
+  'One-time': 'Mara moja', 'Days': 'Siku', 'Issued by': 'Imetolewa na', 'Car': 'Gari',
+  'Every credit invoice has been paid.': 'Kila ankara ya mkopo imelipwa.',
+  "Tap a row to record the payment. Payments clear each customer's oldest invoices first.": 'Bonyeza safu kurekodi malipo. Malipo hulipa ankara za zamani zaidi za kila mteja kwanza.',
+  'Credit invoice unpaid after (days, 0 = off)': 'Ankara ya mkopo haijalipwa baada ya (siku, 0 = imezimwa)',
+  'A one-time account is made for this name when the day is saved, so the invoice is tracked until paid. Add their phone number.':
+    'Akaunti ya mara moja hutengenezwa kwa jina hili siku ikihifadhiwa, ili ankara ifuatiliwe hadi ilipwe. Ongeza nambari yao ya simu.', 'Paid on credit accounts today:': 'Yaliyolipwa kwenye akaunti za mkopo leo:',
   'Show who paid': 'Onyesha waliolipa', 'Includes paid on credit accounts': 'Inajumuisha yaliyolipwa kwenye akaunti za mkopo',
   "This money is in today's cash / M-Pesa / card but isn't today's sales — the check below allows for it.":
     'Pesa hii iko kwenye pesa taslimu / M-Pesa / kadi ya leo lakini si mauzo ya leo — ukaguzi ulio chini unaizingatia.', 'Company': 'Kampuni',
@@ -322,6 +328,7 @@ const SW_PATTERNS = [
   [/^Margin: (.+)$/, 'Kiwango cha faida: $1'],
   [/^Branch added — (.+)$/, 'Tawi limeongezwa — $1'],
   [/^Branch removed — (.+)$/, 'Tawi limeondolewa — $1'],
+  [/^(\d+) unpaid · KES ([\d.,]+)( · (\d+) overdue)?$/, (m, n, t, o, d) => n + ' hazijalipwa · KES ' + t + (o ? ' · ' + d + ' zimechelewa' : '')],
   [/^Company name saved — (.+)$/, 'Jina la kampuni limehifadhiwa — $1'],
   [/^KES ([\d.,]+) of today's sales \(KES ([\d.,]+)\) hasn't been declared on eTIMS\.$/, 'KES $1 ya mauzo ya leo (KES $2) hayajatangazwa kwenye eTIMS.'],
   [/^([\d.,]+) L returned$/, 'Lita $1 zimerudishwa'],

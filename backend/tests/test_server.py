@@ -1349,3 +1349,62 @@ class BrandingTest(ServerCase):
         made = backups.create()
         with open(backups.path(made["name"][:-4] + ".pdf"), "rb") as f:
             self.assertIn(b"/Title (Ngeria Fuels Ltd backup report", f.read())
+
+
+class OneTimeCreditTest(ServerCase):
+    """Every credit invoice is owed by someone; unpaid ones are listed and chased when overdue."""
+
+    def setUp(self):
+        super().setUp()
+        self.httpd.RequestHandlerClass.store.conn.execute("DELETE FROM customers")
+        self.httpd.RequestHandlerClass.store.conn.commit()
+
+    def day(self, date, invoices, station="Moiben Branch"):
+        return {**SAMPLE, "station": station, "report_date": date, "invoices": invoices}
+
+    def test_invoice_without_an_account_gets_a_one_time_account(self):
+        staff = Client(self.base).login("kisumu")
+        inv = {"id": 1, "customer": "John Kamau", "phone": "0712 345 678", "carReg": "KDA 123X", "amount": 4000,
+               "invoiceNo": "INV-1", "issued_by": "Someone Else"}
+        rec = staff.req("POST", "/api/records", self.day("2026-10-15", [inv]))[1]["record"]
+        cid = rec["invoices"][0]["customer_id"]
+        self.assertEqual(rec["invoices"][0]["issued_by"], "kisumu")              # from the account, not the phone
+        john = [c for c in staff.req("GET", "/api/customers")[1]["customers"] if c["id"] == cid][0]
+        self.assertEqual((john["name"], john["one_time"], john["balance"]), ("John Kamau", True, 4000))
+        # saving the day again (even from a phone that never got the account id) adds no second account
+        staff.req("POST", "/api/records", self.day("2026-10-15", [inv]))
+        self.assertEqual(len(staff.req("GET", "/api/customers")[1]["customers"]), 1)
+        # the same person, same phone, on another day joins the same account
+        other = {**inv, "id": 7, "amount": 1000, "invoiceNo": "INV-2"}
+        rec2 = staff.req("POST", "/api/records", self.day("2026-10-14", [other]))[1]["record"]
+        self.assertEqual(rec2["invoices"][0]["customer_id"], cid)
+        unpaid = staff.req("GET", "/api/credit/unpaid")[1]
+        self.assertEqual([(i["invoice_no"], i["unpaid"]) for i in unpaid["invoices"]], [("INV-2", 1000), ("INV-1", 4000)])
+        # paying later clears the oldest invoice first, then the rest
+        staff.req("POST", "/api/customers/%d/payments" % cid, {"amount": 2500, "method": "Cash"})
+        self.assertEqual([(i["invoice_no"], i["unpaid"]) for i in staff.req("GET", "/api/credit/unpaid")[1]["invoices"]],
+                         [("INV-1", 2500)])
+        staff.req("POST", "/api/customers/%d/payments" % cid, {"amount": 2500, "method": "M-Pesa"})
+        self.assertEqual(staff.req("GET", "/api/credit/unpaid")[1]["count"], 0)
+
+    def test_overdue_invoices_raise_an_alert_until_paid(self):
+        self.admin.req("PUT", "/api/settings", {"credit_overdue_days": 3})
+        inv = {"id": 1, "customer": "Ali Hassan", "carReg": "KCB 456T", "amount": 6000, "invoiceNo": "INV-5"}
+        rec = self.admin.req("POST", "/api/records", self.day("2026-10-10", [inv]))[1]["record"]   # 5 days ago
+        self.admin.req("POST", "/api/records", self.day("2026-10-14", [{**inv, "id": 2, "invoiceNo": "INV-6",
+                                                                         "customer": "Fresh Debt"}]))  # 1 day: not yet
+        overdue = lambda: [a for a in self.admin.req("GET", "/api/alerts")[1]["alerts"] if a["kind"] == "credit_overdue"]
+        alerts = overdue()
+        self.assertEqual(len(alerts), 1)
+        self.assertIn("Ali Hassan (KCB 456T) owes KES 6,000.00 of invoice INV-5", alerts[0]["message"])
+        self.assertIn("5 days unpaid; issued by boss", alerts[0]["message"])
+        mgr = Client(self.base).login("kmanager")
+        self.assertEqual(len([a for a in mgr.req("GET", "/api/alerts")[1]["alerts"] if a["kind"] == "credit_overdue"]), 1)
+        self.admin.req("POST", "/api/records", self.day("2026-10-10", [inv]))       # re-saving the day keeps it
+        self.assertEqual(len(overdue()), 1)
+        cid = rec["invoices"][0]["customer_id"]
+        self.admin.req("POST", "/api/customers/%d/payments" % cid, {"amount": 6000, "method": "Cash"})
+        self.assertEqual(overdue(), [])                                             # paid: cleared
+        self.admin.req("PUT", "/api/settings", {"credit_overdue_days": 0})          # 0 switches it off
+        self.admin.req("POST", "/api/records", self.day("2026-10-09", [{**inv, "id": 3, "customer": "Old One"}]))
+        self.assertEqual(overdue(), [])

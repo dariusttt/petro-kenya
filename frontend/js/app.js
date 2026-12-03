@@ -1404,30 +1404,60 @@ async function loadCustomers() {
   if (!USER || !ONLINE) return;
   try { CUSTOMERS = (await api('GET', '/customers')).customers; } catch (e) { return; }
   const sel = $('invAccount'), keep = sel.value;
-  sel.innerHTML = '<option value="">— No account (one-off) —</option>' + CUSTOMERS.map(c =>
-    `<option value="${Number(c.id)}" translate="no">${esc(c.name)}${c.company ? ' · ' + esc(c.company) : ''}</option>`).join('');
+  // Settled one-time customers drop out of the list; anyone who still owes stays in it
+  sel.innerHTML = '<option value="">— One-time customer —</option>' + CUSTOMERS.filter(c => !c.one_time || c.balance > 0).map(c =>
+    `<option value="${Number(c.id)}" translate="no">${esc(c.name)}${c.company ? ' · ' + esc(c.company) : ''}${c.one_time ? ' · one-time' : ''}</option>`).join('');
   sel.value = keep;
+  pickInvoiceAccount();
 }
 
 function pickInvoiceAccount() {
   const c = CUSTOMERS.find(x => String(x.id) === sv('invAccount'));
-  if (!c) { $('invAccountNote').textContent = ''; return; }
+  if (!c) {
+    $('invAccountNote').textContent = 'A one-time account is made for this name when the day is saved, so the invoice is tracked until paid. Add their phone number.';
+    return;
+  }
   $('invCustomer').value = c.name; $('invCompany').value = c.company || ''; $('invPhone').value = c.phone || '';
   $('invAccountNote').textContent = `Balance KES ${fmt(c.balance)}` + (c.credit_limit ? ` of KES ${fmt(c.credit_limit)} limit` : ' · no limit set');
 }
 
 async function renderCreditPage() {
   await loadCustomers();
+  renderUnpaid();
+  // One-time customers show only while they owe something
+  const shown = CUSTOMERS.filter(c => !c.one_time || c.balance > 0);
   const owed = CUSTOMERS.reduce((s, c) => s + Math.max(0, c.balance), 0);
-  $('creditTotals').textContent = `${CUSTOMERS.length} account${CUSTOMERS.length === 1 ? '' : 's'} · KES ${fmt(owed)} owed`;
-  $('customersBody').innerHTML = CUSTOMERS.length ? CUSTOMERS.map(c => `
+  $('creditTotals').textContent = `${shown.length} account${shown.length === 1 ? '' : 's'} · KES ${fmt(owed)} owed`;
+  $('customersBody').innerHTML = shown.length ? shown.map(c => `
     <tr style="cursor:pointer" onclick="openStatement(${Number(c.id)})">
-      <td translate="no">${esc(c.name)}</td><td translate="no">${esc(c.company || '—')}</td><td translate="no">${esc(c.phone || '—')}</td>
+      <td translate="no">${esc(c.name)}${c.one_time ? ' <span class="badge by">One-time</span>' : ''}</td><td translate="no">${esc(c.company || '—')}</td><td translate="no">${esc(c.phone || '—')}</td>
       <td class="num ${c.over_limit ? 'bad' : ''}">KES ${fmt(c.balance)}</td>
       <td class="num">${c.credit_limit ? 'KES ' + fmt(c.credit_limit) : '—'}</td>
       <td>${c.over_limit ? '<span class="badge br">Over limit</span>' : ''}</td>
     </tr>`).join('')
     : `<tr><td colspan="6" style="color:var(--mut)">${ONLINE ? 'No credit accounts yet — add one below.' : 'Credit accounts need an internet connection.'}</td></tr>`;
+}
+
+async function renderUnpaid() {
+  const body = $('unpaidBody');
+  const empty = msg => `<div style="font-family:var(--mono);font-size:.74rem;color:var(--mut)">${msg}</div>`;
+  let res;
+  try { res = await api('GET', '/credit/unpaid'); }
+  catch (e) { body.innerHTML = empty(esc(ONLINE ? e.message : 'Needs an internet connection.')); return; }
+  const late = res.invoices.filter(i => res.overdue_days > 0 && i.age_days >= res.overdue_days).length;
+  $('unpaidTotals').textContent = `${res.count} unpaid · KES ${fmt(res.total)}` + (late ? ` · ${late} overdue` : '');
+  // One stacked row per invoice, so it fits a phone: who and what on the left, how much and how old on the right
+  body.innerHTML = res.invoices.length ? res.invoices.map(i => {
+    const overdue = res.overdue_days > 0 && i.age_days >= res.overdue_days;
+    const extra = [i.car_reg, i.phone].filter(Boolean).map(esc).join(' · ');
+    return `<div class="item-row" style="cursor:pointer${overdue ? ';border-color:rgba(224,82,82,.5)' : ''}" onclick="openStatement(${Number(i.customer_id)})">
+      <span class="grow"><b translate="no">${esc(i.customer)}</b>${i.one_time ? ' <span class="badge by">One-time</span>' : ''}
+        ${extra ? `<br><small translate="no">${extra}</small>` : ''}
+        <br><small>Issued by <span translate="no">${esc(i.issued_by || '—')}</span> · <span translate="no">${esc(i.station)}</span>${i.invoice_no ? ' · ' + esc(i.invoice_no) : ''}</small></span>
+      <span style="text-align:right;margin-left:auto"><b>KES ${fmt(i.unpaid)}</b>${i.unpaid < i.amount ? `<br><small>of ${fmt(i.amount)}</small>` : ''}
+        <br><small class="${overdue ? 'bad' : ''}">${overdue ? '⚠️ ' : ''}${i.age_days} day${i.age_days === 1 ? '' : 's'} · ${esc(niceDate(i.date))}</small></span>
+    </div>`;
+  }).join('') : empty('✅ Every credit invoice has been paid.');
 }
 
 async function addCustomer() {
@@ -1560,7 +1590,7 @@ setInterval(() => { if (document.visibilityState === 'visible' && USER) refreshA
 
 // ── Alert settings (admin, in the Account window) ────────────────────────────
 const ALERT_FIELDS = { asDip: 'dip_shortage_litres', asCash: 'cash_shortage_kes', asAttendant: 'attendant_shortage_kes',
-  asDelivery: 'short_delivery_litres', asMpesa: 'mpesa_mismatch_kes', asRtt: 'rtt_alert_litres', asLowPetrol: 'low_stock_petrol', asLowDiesel: 'low_stock_diesel', asLowKero: 'low_stock_kero' };
+  asDelivery: 'short_delivery_litres', asMpesa: 'mpesa_mismatch_kes', asOverdue: 'credit_overdue_days', asRtt: 'rtt_alert_litres', asLowPetrol: 'low_stock_petrol', asLowDiesel: 'low_stock_diesel', asLowKero: 'low_stock_kero' };
 
 // ── Tax rates (admin): the VAT rate, and when a short eTIMS figure raises an alert ──
 const TAX_FIELDS = { trVat: 'vat_rate_pct', trEtims: 'etims_gap_kes' };
@@ -2169,6 +2199,8 @@ async function saveRec() {
   try {
     const res = await api('POST', '/records', rec);
     toast((res.created ? '✅ Record saved — ' : '✅ Record updated — ') + rec.report_date + ' · ' + rec.station);
+    // The server links each invoice to its account (making one-time accounts): keep its version
+    if (res.record && Array.isArray(res.record.invoices)) { INVOICES = res.record.invoices; renderInvoices(); }
     await refreshRecs();
     refreshAlerts();
     loadCustomers();

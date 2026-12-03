@@ -72,10 +72,19 @@ add a volume mounted at `/data`, and set `PK_DB=/data/petrokenya.sqlite3`,
 
 1. **The day they fuel:** add a **credit invoice** for the customer (Expenses page). The fuel counts as
    sold, the amount goes in **Credit Sales**, and that day's money check doesn't expect cash for it.
+   **One-time customers:** leave the account box on *One-time customer* and type their name (and phone).
+   Saving the day makes a **one-time account** for them, so every credit invoice is owed by someone —
+   a credit sale to a made-up name can't vanish. The same name and phone on a later day joins the same
+   account. One-time customers drop off the accounts list once they've paid in full.
 2. **The day they pay:** open the customer on **💳 Credit → Record a Payment**. Their balance drops,
    and a payment by **cash, M-Pesa or card** at the station is counted in *that* day's money check for
    the branch on screen, so the extra money in the till doesn't show as "over". The Payments page shows
    "Paid on credit accounts today". Bank transfers and cheques never reach the till, so they aren't counted.
+3. **⏰ Unpaid Invoices** (top of the 💳 Credit page) lists every credit invoice not yet paid, oldest first,
+   with the car, phone, who issued it and how many days it's been. Payments clear each customer's oldest
+   invoices first. An invoice still unpaid after **7 days** (Alert Settings; 0 switches it off) raises a
+   **Credit invoice overdue** alert for the admin and the branch manager, checked every half hour; it
+   clears itself once the invoice is paid.
 
 ## KRA: VAT and eTIMS
 

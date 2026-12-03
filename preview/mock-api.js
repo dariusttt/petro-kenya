@@ -29,7 +29,7 @@
   const VAT = 0.16;
   const DEFAULT_SETTINGS = { dip_shortage_litres: 50, cash_shortage_kes: 1000, attendant_shortage_kes: 500,
     short_delivery_litres: 50, low_stock_petrol: 3000, low_stock_diesel: 3000, low_stock_kero: 1000, alert_emails: '', backup_emails: '',
-    mpesa_mismatch_kes: 100, rtt_alert_litres: 20, etims_gap_kes: 500, vat_rate_pct: 16, company_name: '' };
+    mpesa_mismatch_kes: 100, rtt_alert_litres: 20, etims_gap_kes: 500, vat_rate_pct: 16, company_name: '', credit_overdue_days: 7 };
 
   const num = v => { const f = parseFloat(v); return Number.isFinite(f) ? f : 0; };
   const r2 = v => Math.round((v + Number.EPSILON) * 100) / 100;
@@ -168,7 +168,41 @@
         customer: ((db.customers || []).find(c => c.id === p.customer_id) || {}).name || 'Customer' }));
     return { payments: list, count: list.length, total: r2(list.reduce((t, p) => t + p.amount, 0)) };
   }
+  // Every credit invoice is owed by an account: one-time accounts for invoices without one (server rule)
+  function attachInvoices(db, rec, existing, user) {
+    const before = Object.fromEntries(((existing || {}).invoices || []).map(i => [String(i.id), i]));
+    (rec.invoices || []).forEach(inv => {
+      const old = before[String(inv.id)] || {};
+      inv.issued_by = old.issued_by || user.full_name || user.username;
+      if (num(inv.amount) <= 0 || num(inv.customer_id)) return;
+      if (num(old.customer_id)) { inv.customer_id = num(old.customer_id); return; }
+      const name = String(inv.customer || '').replace(/\s+/g, ' ').trim() || 'One-time customer', phone = String(inv.phone || '').trim();
+      const match = phone && db.customers.find(c => c.name.toLowerCase() === name.toLowerCase() && c.phone === phone);
+      if (match) { inv.customer_id = match.id; return; }
+      const c = { id: nextId(db, 'customer'), name, company: inv.company || '', phone, credit_limit: 0, one_time: true,
+        created_by: user.username, created_at: nowIso() };
+      db.customers.push(c); inv.customer_id = c.id;
+    });
+  }
+  function unpaid(db, station) {
+    const paid = {}, cs = Object.fromEntries(customers(db).map(c => [c.id, c])), today = kenyaToday(), out = [];
+    db.payments.filter(p => !p.voided_at).forEach(p => { paid[p.customer_id] = (paid[p.customer_id] || 0) + p.amount; });
+    const invs = [];
+    live(db).forEach(r => (r.invoices || []).forEach(i => { if (num(i.customer_id)) invs.push({ r, i }); }));
+    invs.sort((a, b) => a.r.report_date.localeCompare(b.r.report_date)).forEach(({ r, i }) => {
+      const cid = num(i.customer_id), cover = Math.min(paid[cid] || 0, num(i.amount));
+      paid[cid] = (paid[cid] || 0) - cover;
+      const left = r2(num(i.amount) - cover);
+      if (left <= 0.005 || !cs[cid] || (station && r.station !== station)) return;
+      out.push({ customer_id: cid, customer: cs[cid].name, phone: cs[cid].phone, one_time: !!cs[cid].one_time, date: r.report_date,
+        station: r.station, record_id: r.id, invoice_id: i.id, invoice_no: i.invoiceNo || '', car_reg: i.carReg || '',
+        amount: num(i.amount), unpaid: left, issued_by: i.issued_by || '',
+        age_days: Math.round((new Date(today) - new Date(r.report_date)) / 864e5) });
+    });
+    return out;
+  }
   function prepare(db, rec, existing, user) {
+    attachInvoices(db, rec, existing, user);
     const paid = debtReceived(db, rec.station, rec.report_date);
     rec.debt_collected = paid.total; rec.debt_collected_count = paid.count;
     const prices = effectivePrices(db, rec.station, rec.report_date);
@@ -621,6 +655,10 @@
         .sort((a, b) => b.effective_from.localeCompare(a.effective_from) || b.id - a.id).slice(0, 200) };
     }
 
+    if (path === '/api/credit/unpaid') {
+      const list = unpaid(db, scope(pu, q.station));
+      return { invoices: list, count: list.length, total: r2(list.reduce((t, i) => t + i.unpaid, 0)), overdue_days: db.settings.credit_overdue_days ?? 7 };
+    }
     if (path === '/api/credit/received') {
       const st = scope(pu, q.station), date = q.date || kenyaToday();
       return debtReceived(db, st, date);
