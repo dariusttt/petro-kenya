@@ -68,6 +68,15 @@ be wiped on every restart. Each push to the chosen branch redeploys automaticall
 add a volume mounted at `/data`, and set `PK_DB=/data/petrokenya.sqlite3`,
 `PK_ADMIN_USER`, `PK_ADMIN_PASSWORD`, `PK_SECURE_COOKIE=1` and `PK_TRUST_PROXY=1`.
 
+## Attendants and their pumps
+
+On **💳 Payments → 👷 Cash per Attendant**, tick the pumps each attendant works today. Their sales are
+then worked out from those pumps' meters (less fuel returned to tank), less the credit invoices they
+served (the invoice form's **Served by**), so nobody types them; the server works them out again on
+save. A pump can belong to only one attendant per day, and a pump that sold fuel without an attendant
+is pointed out. Card payments handed in count alongside cash and M-Pesa. An attendant with no pumps
+ticked keeps a typed sales figure, as before.
+
 ## Fuelling now, paying later (credit customers)
 
 1. **The day they fuel:** add a **credit invoice** for the customer (Expenses page). The fuel counts as
@@ -80,6 +89,9 @@ add a volume mounted at `/data`, and set `PK_DB=/data/petrokenya.sqlite3`,
    and a payment by **cash, M-Pesa or card** at the station is counted in *that* day's money check for
    the branch on screen, so the extra money in the till doesn't show as "over". The Payments page shows
    "Paid on credit accounts today". Bank transfers and cheques never reach the till, so they aren't counted.
+   This happens even when the payment is recorded after the day was saved: the day updates itself
+   (shown in its change history as "Payments received updated" by *system*), and so does a payment
+   Safaricom reports late to the M-Pesa check.
 3. **⏰ Unpaid Invoices** (top of the 💳 Credit page) lists every credit invoice not yet paid, oldest first,
    with the car, phone, who issued it and how many days it's been. Payments clear each customer's oldest
    invoices first. An invoice still unpaid after **7 days** (Alert Settings; 0 switches it off) raises a

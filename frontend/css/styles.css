@@ -434,3 +434,7 @@ body.is-staff .no-staff{display:none!important}
 /* 🏢 The company's own name in place of the PetroKenya wordmark */
 .logo-text h1.company{font-size:clamp(1rem,4.4vw,1.3rem);line-height:1.15;letter-spacing:-.2px;overflow-wrap:anywhere}
 .logo-text small.powered{font-size:.56rem;letter-spacing:1.5px}
+
+/* A pump already given to another attendant today */
+.chk.off{opacity:.45}
+#atPumps{display:flex;flex-wrap:wrap;gap:8px 16px}

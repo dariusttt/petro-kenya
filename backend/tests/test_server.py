@@ -1440,3 +1440,65 @@ class CloseAccountTest(ServerCase):
                                                             "report_date": "2026-10-15", "invoices": [inv]})[0], 200)
         self.assertEqual(self.admin.req("POST", "/api/customers/%d/reopen" % cid, {})[1]["customer"]["closed"], False)
         self.assertEqual(len(staff.req("GET", "/api/customers")[1]["customers"]), 1)
+
+
+class AttendantPumpsTest(ServerCase):
+    """An attendant given pumps has their sales worked out from those pumps, not typed."""
+
+    def test_sales_come_from_their_pumps(self):
+        staff = Client(self.base).login("kisumu")
+        day = {"report_date": "2026-10-15", "station": "Moiben Branch", "petrol_price": 200, "diesel_price": 170,
+               "pump_p1_open": 1000, "pump_p1_close": 1120, "pump_p1_rtt": 20,          # 100 L sold
+               "pump_d1_open": 500, "pump_d1_close": 550,                                # 50 L
+               "pump_p2_open": 0, "pump_p2_close": 10,                                   # 10 L
+               "invoices": [{"id": 1, "customer": "Ali", "amount": 2500, "attendant": "Brian Otieno"}],
+               "attendants": [
+                   {"id": 1, "name": "Brian Otieno", "pumps": "D1, p1, x9", "expected": 1, "cash": 20000, "mpesa": 5000, "card": 1000},
+                   {"id": 2, "name": "Mary", "pumps": "p2", "expected": 99999, "cash": 1500},
+                   {"id": 3, "name": "Typed In", "expected": 700, "cash": 700}]}
+        rec = staff.req("POST", "/api/records", day)[1]["record"]
+        brian, mary, typed = rec["attendants"]
+        self.assertEqual((brian["pumps"], brian["expected"]), ("p1,d1", 100 * 200 + 50 * 170 - 2500))   # 26,000
+        self.assertEqual(mary["expected"], 2000)                                   # typed 99,999 ignored
+        self.assertEqual(typed["expected"], 700)                                   # no pumps: as typed
+        self.assertEqual(rec["attendant_shortage_total"], 500)                     # Mary 2,000 − 1,500
+        self.assertEqual(rec["attendant_excess_total"], 0)                         # Brian 20,000+5,000+1,000 = 26,000
+        alerts = [a["message"] for a in self.admin.req("GET", "/api/alerts")[1]["alerts"] if a["kind"] == "attendant_shortage"]
+        self.assertEqual(alerts, [])                                               # 500 isn't over the 500 limit
+        clash = {**day, "attendants": [{"id": 1, "name": "A", "pumps": "p1"}, {"id": 2, "name": "B", "pumps": "p1,d2"}]}
+        status, res, _ = staff.req("POST", "/api/records", clash)
+        self.assertEqual(status, 400)
+        self.assertIn("Pump P1 is given to both A and B", res["error"])
+
+
+class LatePaymentsTest(ServerCase):
+    """Money that arrives after a day was saved updates that day by itself."""
+
+    def test_payments_after_saving_update_the_day(self):
+        h = self.httpd.RequestHandlerClass
+        h.store.conn.execute("DELETE FROM mpesa_payments"); h.store.conn.commit()
+        mgr = Client(self.base).login("kmanager")
+        cid = mgr.req("POST", "/api/customers", {"name": "Jane"})[1]["customer"]["id"]
+        sales = 29550
+        day = {**SAMPLE, "station": "Moiben Branch", "report_date": "2026-10-15",
+               "mpesa_amount": 20000, "cash_amount": sales - 20000 + 5000}          # the till already holds Jane's 5,000
+        rid = mgr.req("POST", "/api/records", day)[1]["record"]["id"]
+        self.assertEqual(mgr.req("GET", "/api/records/%d" % rid)[1]["collection_variance"], -5000)
+        mgr.req("POST", "/api/records/%d/approve" % rid, {})                       # even an approved day
+        pid = mgr.req("POST", "/api/customers/%d/payments" % cid,
+                      {"amount": 5000, "method": "Cash", "paid_on": "2026-10-15"})[1]["payment_id"]
+        rec = mgr.req("GET", "/api/records/%d" % rid)[1]
+        self.assertEqual((rec["debt_collected"], rec["collection_variance"], bool(rec["approved_at"])), (5000, 0, True))
+        hist = self.admin.req("GET", "/api/records/%d/history" % rid)[1]["history"]
+        self.assertEqual((hist[-1]["action"], hist[-1]["by"]), ("payments", "system"))
+        self.admin.req("POST", "/api/payments/%d/void" % pid, {})
+        self.assertEqual(mgr.req("GET", "/api/records/%d" % rid)[1]["collection_variance"], -5000)
+        # Safaricom reports a till payment after the day was saved: the M-Pesa check runs then
+        self.admin.req("PUT", "/api/stations/Moiben%20Branch/mpesa", {"shortcode": "5123456"})
+        Client(self.base).req("POST", "/api/c2b/%s/confirm" % h.mpesa.callback_secret(), {
+            "TransID": "LATE1", "TransTime": "20261015200000", "TransAmount": "18000", "BusinessShortCode": "5123456"})
+        rec = mgr.req("GET", "/api/records/%d" % rid)[1]
+        self.assertEqual((rec["mpesa_received"], rec["mpesa_received_count"]), (18000, 1))
+        kinds = [a["kind"] for a in self.admin.req("GET", "/api/alerts")[1]["alerts"]]
+        self.assertIn("mpesa_mismatch", kinds)                                     # typed 20,000 vs 18,000
+        h.store.conn.execute("UPDATE stations SET mpesa_shortcode = NULL"); h.store.conn.commit()
