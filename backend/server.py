@@ -237,6 +237,21 @@ def pump_rtt(raw, pid):
     return max(0.0, num(raw.get("pump_%s_rtt" % pid)))
 
 
+PUMP_FUEL = dict(PUMPS)
+
+
+def pump_litres(raw, pid):
+    """Litres one pump sold: closing − opening, less fuel returned to tank (0 until it closes)."""
+    moved = max(0.0, num(raw.get("pump_%s_close" % pid)) - num(raw.get("pump_%s_open" % pid)))
+    return max(0.0, moved - pump_rtt(raw, pid))
+
+
+def attendant_pumps(a):
+    """The pumps an attendant was given for the day ("p1,d1"), in the station's pump order."""
+    picked = {p.strip().lower() for p in str(a.get("pumps") or "").split(",")}
+    return [pid for pid, _ in PUMPS if pid in picked]
+
+
 def meter_total(raw, fuel, kind):
     """Litres (kind "") or KES (kind "sales_") a fuel's pumps sold: closing − opening per pump,
     less any fuel returned to the tank (RTT), which the meters counted but nobody bought.
@@ -286,9 +301,20 @@ def compute(raw):
     deliveries = raw.get("deliveries") or []
     delivery_short = r2(sum(max(0.0, num(d.get("litres_ordered")) - num(d.get("litres_received")))
                             for d in deliveries))
-    # Cash per attendant: what each handed in (cash + M-Pesa) against their pumps' sales
+    # Cash per attendant: what each handed in (cash + M-Pesa + card) against their pumps' sales.
+    # An attendant given pumps has their sales worked out from those pumps' meters (less fuel returned
+    # to tank), less the credit invoices they served — nobody types it.
     attendants = raw.get("attendants") or []
-    att_gap = [num(a.get("expected")) - num(a.get("cash")) - num(a.get("mpesa")) for a in attendants]
+    invoices = raw.get("invoices") or []
+    for a in attendants:
+        ids = attendant_pumps(a)
+        if ids:
+            sales = sum(pump_litres(raw, pid) * g(PUMP_FUEL[pid] + "_price") for pid in ids)
+            credit = sum(num(i.get("amount")) for i in invoices
+                         if str(i.get("attendant") or "").strip().lower() == str(a.get("name") or "").strip().lower())
+            a["pumps"] = ",".join(ids)
+            a["expected"] = r2(sales - credit)
+    att_gap = [num(a.get("expected")) - num(a.get("cash")) - num(a.get("mpesa")) - num(a.get("card")) for a in attendants]
 
     pump = {}
     for prefix, rev in (("petrol", pRev), ("diesel", dRev), ("kero", kRev)):
@@ -438,7 +464,7 @@ def opening_mismatches(rec, previous):
 # Item fields that must be numbers; everything else in an item is kept as short text
 ITEM_NUM_FIELDS = {"id", "qty", "price", "amount", "customer_id",
                    "litres_ordered", "litres_received", "dip_before", "dip_after",
-                   "invoice_amount", "vat_amount",
+                   "invoice_amount", "vat_amount", "card",
                    "expected", "cash", "mpesa"}
 
 
@@ -666,7 +692,7 @@ class Store:
                                     (station, report_date)).fetchone()
         return self._row(row) if row else None
 
-    def save(self, rec, rec_id=None, by=None):
+    def save(self, rec, rec_id=None, by=None, action=None):
         """Insert, or update the existing row for the same date+station (or id).
         A day that was moved to the bin comes back out when it is saved again."""
         rec = {**rec, **compute(rec)}
@@ -705,7 +731,7 @@ class Store:
                        deleted_at = NULL, deleted_by = NULL
                        WHERE id = ?""", cols + (ts, existing_id))
                 new_id = existing_id
-            self._version(new_id, "create" if created else "update", by)
+            self._version(new_id, action or ("create" if created else "update"), by)
             self.conn.commit()
         return self.get(new_id), created
 
@@ -1330,6 +1356,26 @@ class Handler(BaseHTTPRequestHandler):
             return user["station"]
         return requested or None
 
+    def _refresh_days(self, days):
+        """Money that arrives after a day was saved — a credit customer paying at the station, or a
+        payment Safaricom reports late — updates that day's figures and alerts straight away."""
+        for station, date in {d for d in days if d[0] and d[1]}:
+            found = self.store.list(station, date)
+            if not found:
+                continue
+            rec, rec_id = dict(found[0]), found[0]["id"]
+            mpesa, paid = self.mpesa.payments(station, date), self.credit.received(station, date)
+            now = (paid["total"], paid["count"], mpesa["total"], mpesa["count"])
+            if now == (num(rec.get("debt_collected")), num(rec.get("debt_collected_count")),
+                       num(rec.get("mpesa_received")), num(rec.get("mpesa_received_count"))):
+                continue
+            for k in ("id", "uid", "created_at", "updated_at", "deleted_at", "deleted_by", "approved_at", "approved_by"):
+                rec.pop(k, None)
+            rec["debt_collected"], rec["debt_collected_count"] = paid["total"], paid["count"]
+            rec["mpesa_received"], rec["mpesa_received_count"] = mpesa["total"], mpesa["count"]
+            saved, _ = self.store.save(rec, rec_id=rec_id, by="system", action="payments")
+            self.alerts.sync_record(saved, now_iso())
+
     def _check_overdue(self):
         try:
             self.alerts.sync_overdue(self.credit, now_iso(), today())
@@ -1404,6 +1450,14 @@ class Handler(BaseHTTPRequestHandler):
         stamp_operator(rec, existing, user)
         # Every credit invoice is owed by an account (a one-time account if none was chosen)
         self.credit.attach_invoices(rec, existing, user, now_iso())
+        # A pump is one attendant's for the day, so its sales can't be counted twice
+        owner = {}
+        for a in rec.get("attendants") or []:
+            for pid in attendant_pumps(a):
+                if pid in owner:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Pump %s is given to both %s and %s"
+                                   % (pid.upper(), owner[pid], a.get("name") or "another attendant"))
+                owner[pid] = a.get("name") or "an attendant"
 
     def _own_record(self, user, rec_id, deleted=False):
         rec = self.store.get(rec_id, deleted=deleted)
@@ -1447,7 +1501,9 @@ class Handler(BaseHTTPRequestHandler):
                 if mm.group(2) == "confirm":
                     try:
                         payload = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), MAX_BODY)) or b"{}")
-                        self.mpesa.record(payload, now_iso())
+                        stored = self.mpesa.record(payload, now_iso())
+                        if stored:
+                            self._refresh_days([stored])
                     except (ValueError, business.Error) as e:
                         self.log_message("M-Pesa confirmation not stored: %s", getattr(e, "message", e))
                 return self._json(HTTPStatus.OK, {"ResultCode": 0, "ResultDesc": "Accepted"})
@@ -1536,7 +1592,9 @@ class Handler(BaseHTTPRequestHandler):
             station = unquote(mm.group(1))
             if not mm.group(2) and m == "PUT":
                 body = self._body()
-                return self._json(HTTPStatus.OK, {"branch": self.mpesa.set_till(station, body.get("shortcode"), body.get("type"))})
+                branch, days = self.mpesa.set_till(station, body.get("shortcode"), body.get("type"))
+                self._refresh_days(days)
+                return self._json(HTTPStatus.OK, {"branch": branch})
             if mm.group(2) and m == "POST":
                 return self._json(HTTPStatus.OK, {"branch": self.mpesa.register(station, self._public_url())})
 
@@ -1782,12 +1840,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.BAD_REQUEST, "Unknown branch")
                 pid = self.credit.add_payment(cid, body, user["username"], station, now_iso(), today())
                 self._check_overdue()
+                self._refresh_days([(station, str(body.get("paid_on") or today()))])
                 return self._json(HTTPStatus.CREATED, {"payment_id": pid, **self.credit.statement(cid)})
         mm = re.fullmatch(r"/api/payments/(\d+)/void", path)
         if mm and m == "POST":
             self._require_admin(user)
+            pay = self.credit.payment(int(mm.group(1)))
             self.credit.void_payment(int(mm.group(1)), user["username"], now_iso())
             self._check_overdue()
+            if pay:
+                self._refresh_days([(pay["station"], pay["paid_on"])])
             return self._json(HTTPStatus.OK, {"ok": True})
 
         # ── Alerts: admins see every branch, managers their own ──

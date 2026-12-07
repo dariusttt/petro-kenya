@@ -210,7 +210,7 @@ def evaluate_alerts(rec, settings):
         out.append(("cash_shortage", "day", "Money collected is KES %s less than sales — %s"
                     % ("{:,.2f}".format(gap), where)))
     for a in rec.get("attendants") or []:
-        short = num(a.get("expected")) - num(a.get("cash")) - num(a.get("mpesa"))
+        short = num(a.get("expected")) - num(a.get("cash")) - num(a.get("mpesa")) - num(a.get("card"))
         if short > settings["attendant_shortage_kes"]:
             out.append(("attendant_shortage", str(a.get("name") or "?")[:60],
                         "%s handed in KES %s less than their sales — %s"
@@ -656,6 +656,11 @@ class Credit:
             self.store.conn.commit()
         return cur.lastrowid
 
+    def payment(self, pid):
+        with self.store.lock:
+            row = self.store.conn.execute("SELECT * FROM credit_payments WHERE id = ?", (pid,)).fetchone()
+        return dict(row) if row else None
+
     def void_payment(self, pid, by, now):
         with self.store.lock:
             cur = self.store.conn.execute(
@@ -922,11 +927,14 @@ class Mpesa:
             self.store.conn.execute("UPDATE stations SET mpesa_shortcode = ?, mpesa_type = ?, mpesa_registered_at = NULL "
                                     "WHERE name = ?", (shortcode or None, kind, station))
             # Payments that came in for this number before it was assigned now belong to the branch
+            days = []
             if shortcode:
+                days = [(station, r["report_date"]) for r in self.store.conn.execute(
+                    "SELECT DISTINCT report_date FROM mpesa_payments WHERE shortcode = ? AND station IS NULL", (shortcode,))]
                 self.store.conn.execute("UPDATE mpesa_payments SET station = ? WHERE shortcode = ? AND station IS NULL",
                                         (station, shortcode))
             self.store.conn.commit()
-        return self.branch(station)
+        return self.branch(station), days
 
     def station_for(self, shortcode):
         return next((b["station"] for b in self.branches() if b["shortcode"] and b["shortcode"] == str(shortcode)), None)
@@ -959,9 +967,9 @@ class Mpesa:
                      str(payload.get("MSISDN") or "")[:80], name[:120], str(payload.get("BillRefNumber") or "")[:60],
                      str(payload.get("TransactionType") or "")[:40], json.dumps(payload)[:4000], now))
                 self.store.conn.commit()
-            return True
+            return (station, paid.strftime("%Y-%m-%d")) if station else None
         except sqlite3.IntegrityError:
-            return False
+            return None
 
     def payments(self, station, date):
         with self.store.lock:

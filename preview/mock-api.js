@@ -87,7 +87,17 @@
     let inVat = 0, inRisk = 0;
     (raw.deliveries || []).forEach(d => { const v = num(d.vat_amount) || num(d.invoice_amount) * vr / (1 + vr);
       if (String(d.etims_invoice || '').trim()) inVat += v; else inRisk += v; });
-    const gaps = (raw.attendants || []).map(a => num(a.expected) - num(a.cash) - num(a.mpesa));
+    // Attendants given pumps: sales from those pumps (less RTT), less credit invoices they served
+    (raw.attendants || []).forEach(a => {
+      const ids = PUMPS.map(p => p[0]).filter(id => String(a.pumps || '').toLowerCase().split(',').map(x => x.trim()).includes(id));
+      if (!ids.length) return;
+      const sold = id => Math.max(0, Math.max(0, num(raw[pf(id, 'close')]) - num(raw[pf(id, 'open')])) - Math.max(0, num(raw[pf(id, 'rtt')])));
+      const sales = ids.reduce((t, id) => t + sold(id) * num(raw[PUMPS.find(p => p[0] === id)[1] + '_price']), 0);
+      const credit = (raw.invoices || []).filter(i => String(i.attendant || '').trim().toLowerCase() === String(a.name || '').trim().toLowerCase())
+        .reduce((t, i) => t + num(i.amount), 0);
+      a.pumps = ids.join(','); a.expected = r2(sales - credit);
+    });
+    const gaps = (raw.attendants || []).map(a => num(a.expected) - num(a.cash) - num(a.mpesa) - num(a.card));
     return Object.assign(out, {
       total_rtt: r2(PUMPS.reduce((t, [id]) => t + Math.max(0, num(raw[pf(id, 'rtt')])), 0)),
       total_litres: totalL, gas_lube_revenue: gasLube, gross_revenue: gross, total_fuel_cost: totalFC,
@@ -200,6 +210,18 @@
         age_days: Math.round((new Date(today) - new Date(r.report_date)) / 864e5) });
     });
     return out;
+  }
+  // Money arriving after a day was saved updates that day straight away (server rule)
+  function refreshDay(db, station, date) {
+    const rec = live(db).find(r => r.station === station && r.report_date === date);
+    if (!rec) return;
+    const paid = debtReceived(db, station, date);
+    const mp = (db.mpesa || []).filter(p => p.station === station && p.paid_at.slice(0, 10) === date);
+    rec.debt_collected = paid.total; rec.debt_collected_count = paid.count;
+    rec.mpesa_received = r2(mp.reduce((t, p) => t + p.amount, 0)); rec.mpesa_received_count = mp.length;
+    Object.assign(rec, compute(rec));
+    version(db, rec, 'payments', 'system');
+    syncAlerts(db, rec);
   }
   function prepare(db, rec, existing, user) {
     attachInvoices(db, rec, existing, user);
@@ -530,6 +552,7 @@
       db.mpesa = db.mpesa || [];
       db.mpesa.push({ trans_id: 'TEST' + Math.random().toString(36).slice(2, 8).toUpperCase(), amount: Math.round(num(body.amount) || 10),
         paid_at: now, name: 'Example Customer', phone: '2547 ***** 149', station: body.station, shortcode: t.shortcode });
+      refreshDay(db, body.station, now.slice(0, 10));
       return { safaricom: { ResponseDescription: 'Accept the service request successfully.' } };
     }
     if (path === '/api/stations' && method === 'GET') { const s = scope(pu, null); return { stations: s ? [s] : db.stations }; }
@@ -702,13 +725,14 @@
         if ((db.customers.find(x => x.id === cid) || {}).closed_at) fail(409, 'This account is closed — an admin can reopen it');
         db.payments.push({ id, customer_id: cid, paid_on, amount, method: body.method || 'M-Pesa', reference: body.reference || '',
           station: scope(pu, body.station || null) || body.station || '', by_user: pu.username, at: nowIso(), voided_at: null });
+        refreshDay(db, db.payments[db.payments.length - 1].station, paid_on);
         return { payment_id: id, ...statement(db, cid) };
       }
     }
     if ((m = path.match(/^\/api\/payments\/(\d+)\/void$/))) {
       requireAdmin(pu);
       const p = db.payments.find(x => x.id === +m[1] && !x.voided_at); if (!p) fail(404, 'Payment not found');
-      p.voided_at = nowIso(); p.voided_by = pu.username; return { ok: true };
+      p.voided_at = nowIso(); p.voided_by = pu.username; refreshDay(db, p.station, p.paid_on); return { ok: true };
     }
 
     if (path === '/api/alerts' || path === '/api/alerts/read') {

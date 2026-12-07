@@ -483,7 +483,8 @@ const FIELD_LABELS = {
   kra_remarks: 'Remarks', deliveries: 'Deliveries'
 };
 const ACTION_LABELS = { create: 'Created', update: 'Changed', delete: 'Moved to bin', restore: 'Restored from bin',
-  purge: 'Deleted for good', approve: 'Approved and locked', reopen: 'Reopened' };
+  purge: 'Deleted for good', approve: 'Approved and locked', reopen: 'Reopened',
+  payments: 'Payments received updated' };
 
 function histValue(v) {
   if (Array.isArray(v)) return v.length + ' item' + (v.length === 1 ? '' : 's');
@@ -1197,6 +1198,9 @@ function updateUI() {
   $('rttBox').hidden = !(rttAll > 0 || sv('fRttNote'));
   $('rttTotal').textContent = rttAll > 0 ? fmtL(rttAll) + ' L returned' : '';
 
+  // Attendants' sales follow their pumps' readings
+  renderAttendants();
+
   // Tank dip reconciliation rows
   updateDipRow('p', c.pL, c.pExpectedStock, c.pDipVariance, c.pDipHasData);
   updateDipRow('d', c.dL, c.dExpectedStock, c.dDipVariance, c.dDipHasData);
@@ -1362,11 +1366,28 @@ function renderReceipts() {
 }
 
 // ── Cash per attendant ────────────────────────────────────────────────────────
+// Pumps given to attendants today (a pump is one attendant's for the day)
+const attendantPumps = a => String(a.pumps || '').split(',').map(p => p.trim().toLowerCase()).filter(p => pumpFuel(p));
+// Sales on an attendant's pumps (less fuel returned to tank), less credit invoices they served —
+// the same rule as the server, which works it out again on save
+function attendantSales(a) {
+  const ids = attendantPumps(a);
+  if (!ids.length) return num(a.expected);
+  const sales = ids.reduce((s, id) => s + pumpSold(id, '') * fv(PRICE_INPUT[pumpFuel(id)]), 0);
+  const credit = INVOICES.filter(i => String(i.attendant || '').trim().toLowerCase() === String(a.name || '').trim().toLowerCase())
+    .reduce((s, i) => s + num(i.amount), 0);
+  return r2(sales - credit);
+}
+
 function addAttendant() {
   const name = sv('atName');
   if (!name) { toast('⚠️ Enter the attendant\'s name', true); $('atName').focus(); return; }
-  ATTENDANTS.push({ id: Date.now(), name, expected: fv('atExpected'), cash: fv('atCash'), mpesa: fv('atMpesa') });
-  ['atName','atExpected','atCash','atMpesa'].forEach(id => $(id).value = '');
+  if (ATTENDANTS.some(a => a.name.trim().toLowerCase() === name.toLowerCase())) {
+    toast('⚠️ ' + name + ' is already on today\'s list', true); return;
+  }
+  const pumps = [...document.querySelectorAll('#atPumps input:checked')].map(c => c.value).join(',');
+  ATTENDANTS.push({ id: Date.now(), name, pumps, expected: fv('atExpected'), cash: fv('atCash'), mpesa: fv('atMpesa'), card: fv('atCard') });
+  ['atName','atExpected','atCash','atMpesa','atCard'].forEach(id => $(id).value = '');
   renderAttendants();
   $('atName').focus();
 }
@@ -1381,12 +1402,15 @@ function renderAttendants() {
   if (!list) return;
   let short = 0, over = 0;
   list.innerHTML = ATTENDANTS.length ? ATTENDANTS.map(a => {
-    const diff = (a.cash || 0) + (a.mpesa || 0) - (a.expected || 0);
+    const ids = attendantPumps(a);
+    if (ids.length) a.expected = attendantSales(a);         // from their pumps, kept up to date
+    const diff = (a.cash || 0) + (a.mpesa || 0) + (a.card || 0) - (a.expected || 0);
     if (diff < 0) short -= diff; else over += diff;
     const state = Math.abs(diff) < 1 ? '<b class="ok">Balanced</b>'
       : diff < 0 ? `<b class="bad">Short KES ${fmt(-diff)}</b>` : `<b>Over KES ${fmt(diff)}</b>`;
     return `<div class="item-row">
-      <span class="grow"><b translate="no">${esc(a.name)}</b><br><small>${t("Sales")} KES ${fmt(a.expected)} · ${t("Cash")} KES ${fmt(a.cash)} · M-Pesa KES ${fmt(a.mpesa)}</small></span>
+      <span class="grow"><b translate="no">${esc(a.name)}</b>${ids.length ? ' <small>⛽ ' + ids.map(i => i.toUpperCase()).join(' · ') + '</small>' : ''}
+        <br><small>${t("Sales")} KES ${fmt(a.expected)}${ids.length ? ' (from pumps)' : ' (typed)'} · ${t("Cash")} KES ${fmt(a.cash)} · M-Pesa KES ${fmt(a.mpesa)}${a.card ? ' · Card KES ' + fmt(a.card) : ''}</small></span>
       <span>${state}</span>
       <button class="btn btn-r btn-xs" onclick="deleteAttendant(${Number(a.id)})">✕</button>
     </div>`;
@@ -1397,6 +1421,31 @@ function renderAttendants() {
   // Suggest names used on earlier days
   const names = [...new Set(RECS.flatMap(r => (r.attendants || []).map(a => a.name)).filter(Boolean))].sort();
   $('atNames').innerHTML = names.map(n => `<option value="${esc(n)}"></option>`).join('');
+  // Pump buttons for the next attendant: pumps already given out today can't be picked again
+  const taken = {};
+  ATTENDANTS.forEach(a => attendantPumps(a).forEach(id => { taken[id] = a.name; }));
+  const ticked = new Set([...document.querySelectorAll('#atPumps input:checked')].map(c => c.value));
+  $('atPumps').innerHTML = PUMPS.map(([id]) => `<label class="chk${taken[id] ? ' off' : ''}"><input type="checkbox" value="${id}"
+      ${taken[id] ? 'disabled' : ticked.has(id) ? 'checked' : ''} onchange="atPumpsChanged()"> ${pumpName(id).replace('Pump ', '')}${
+      taken[id] ? ` <small translate="no">(${esc(taken[id])})</small>` : ''}</label>`).join('');
+  atPumpsChanged();
+  // Pumps that sold fuel but no attendant has
+  const loose = ATTENDANTS.some(a => attendantPumps(a).length)
+    ? PUMPS.filter(([id]) => !taken[id] && pumpSold(id, '') > 0).map(([id]) => `${id.toUpperCase()} (${fmtL(pumpSold(id, ''))} L)`) : [];
+  $('atUnassigned').hidden = !loose.length;
+  $('atUnassigned').textContent = loose.length ? '⚠️ Sold fuel but not given to any attendant: ' + loose.join(', ') : '';
+  // Credit invoices can say which attendant served the customer
+  const sel = $('invAttendant'), keep = sel.value;
+  sel.innerHTML = '<option value="">— not set —</option>' + ATTENDANTS.map(a => `<option translate="no">${esc(a.name)}</option>`).join('');
+  sel.value = ATTENDANTS.some(a => a.name === keep) ? keep : '';
+}
+
+// With pumps picked, their sales are worked out — not typed
+function atPumpsChanged() {
+  const picked = document.querySelectorAll('#atPumps input:checked').length;
+  $('atExpected').readOnly = picked > 0;
+  if (picked) $('atExpected').value = '';
+  $('atExpected').placeholder = picked ? 'worked out from their pumps' : '0.00';
 }
 
 // ── Credit accounts ───────────────────────────────────────────────────────────
@@ -2316,7 +2365,7 @@ async function addInvoice() {
     invoiceNo: 'INV-' + (sv('fDate') || todayLocal()).replace(/-/g,'') + '-' + String(INVOICES.length + 1).padStart(3,'0'),
     date: sv('fDate') || todayLocal(),
     station: sv('fStation'),
-    customer, company, carReg, phone, fuelType, amount,
+    customer, company, carReg, phone, fuelType, amount, attendant: sv('invAttendant'),
     customer_id: account ? account.id : 0,
     created_at: new Date().toISOString()
   };
@@ -2352,7 +2401,7 @@ function renderInvoices() {
     tbody.innerHTML = INVOICES.map((inv, i) => `
       <tr>
         <td style="color:var(--mut)">${i+1}</td>
-        <td translate="no">${esc(inv.customer)}</td>
+        <td translate="no">${esc(inv.customer)}${inv.attendant ? `<br><small style="color:var(--mut)">served by ${esc(inv.attendant)}</small>` : ''}</td>
         <td translate="no" style="color:var(--acc2)">${esc(inv.company || '—')}</td>
         <td translate="no" style="color:var(--blue)">${esc(inv.carReg || '—')}</td>
         <td translate="no">${esc(inv.phone || '—')}</td>

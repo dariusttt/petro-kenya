@@ -192,7 +192,9 @@ const SW = {
   // ── Record details ──
   'Fuel Sales': 'Mauzo ya Mafuta',
   'Pump Sales Meter Cross-Check': 'Ukaguzi wa Mita ya Mauzo', 'Branches (Admin)': 'Matawi (Msimamizi)', 'New branch name': 'Jina la tawi jipya',
-  'Add Branch': 'Ongeza Tawi', 'Close Account': 'Funga Akaunti', 'Reopen Account': 'Fungua Akaunti Tena',
+  'Add Branch': 'Ongeza Tawi', 'Their pumps today': 'Pampu zao leo', 'Served by (attendant)': 'Alihudumiwa na (mhudumu)',
+  '— not set —': '— haijawekwa —', 'Card (KES)': 'Kadi (KES)', 'worked out from their pumps': 'imehesabiwa kutoka pampu zao',
+  'Payments received updated': 'Malipo yaliyopokelewa yamesasishwa', 'Close Account': 'Funga Akaunti', 'Reopen Account': 'Fungua Akaunti Tena',
   'Show closed accounts': 'Onyesha akaunti zilizofungwa', 'Hide closed accounts': 'Ficha akaunti zilizofungwa', 'Closed': 'Imefungwa',
   'Close this account?': 'Funga akaunti hii?', 'Account closed': 'Akaunti imefungwa', 'Account reopened': 'Akaunti imefunguliwa tena', 'Unpaid Invoices': 'Ankara Ambazo Hazijalipwa', '— One-time customer —': '— Mteja wa mara moja —',
   'One-time': 'Mara moja', 'Days': 'Siku', 'Issued by': 'Imetolewa na', 'Car': 'Gari',
@@ -330,6 +332,7 @@ const SW_PATTERNS = [
   [/^Margin: (.+)$/, 'Kiwango cha faida: $1'],
   [/^Branch added — (.+)$/, 'Tawi limeongezwa — $1'],
   [/^Branch removed — (.+)$/, 'Tawi limeondolewa — $1'],
+  [/^⚠️ Sold fuel but not given to any attendant: (.+)$/, '⚠️ Ziliuza mafuta lakini hazijapewa mhudumu yeyote: $1'],
   [/^(\d+) unpaid · KES ([\d.,]+)( · (\d+) overdue)?$/, (m, n, t, o, d) => n + ' hazijalipwa · KES ' + t + (o ? ' · ' + d + ' zimechelewa' : '')],
   [/^Company name saved — (.+)$/, 'Jina la kampuni limehifadhiwa — $1'],
   [/^KES ([\d.,]+) of today's sales \(KES ([\d.,]+)\) hasn't been declared on eTIMS\.$/, 'KES $1 ya mauzo ya leo (KES $2) hayajatangazwa kwenye eTIMS.'],
