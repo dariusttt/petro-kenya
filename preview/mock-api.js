@@ -48,7 +48,7 @@
   function load() {
     if (memory) return memory;
     try { memory = JSON.parse(localStorage.getItem(DB_KEY)); } catch (e) { memory = null; }
-    if (!memory || memory.version !== 7) memory = seed();
+    if (!memory || memory.version !== 8) memory = seed();
     return memory;
   }
   function save() { try { localStorage.setItem(DB_KEY, JSON.stringify(memory)); } catch (e) { /* kept in memory */ } }
@@ -223,8 +223,23 @@
     version(db, rec, 'payments', 'system');
     syncAlerts(db, rec);
   }
+  // Who works which pump: the manager's or admin's list; staff saves can't change it (server rule)
+  function applyRoster(db, rec, existing, user) {
+    const ids = a => String(a.pumps || '').toLowerCase().split(',').map(x => x.trim()).filter(x => PUMPS.some(p => p[0] === x));
+    const submitted = {};
+    (rec.attendants || []).forEach(a => ids(a).forEach(id => { submitted[id] = a.name; }));
+    const assign = ['manager', 'admin'].includes(user.role) && Object.keys(submitted).length ? submitted
+      : (existing && existing.pump_assignments) || ((db.roster || {})[rec.station] || {});
+    rec.pump_assignments = { ...assign };
+    const pumpsOf = {};
+    PUMPS.forEach(([id]) => { if (assign[id]) (pumpsOf[assign[id].toLowerCase()] = pumpsOf[assign[id].toLowerCase()] || [assign[id], []])[1].push(id); });
+    rec.attendants = rec.attendants || [];
+    rec.attendants.forEach(a => { const k = String(a.name || '').trim().toLowerCase(); a.pumps = pumpsOf[k] ? pumpsOf[k][1].join(',') : ''; delete pumpsOf[k]; });
+    Object.values(pumpsOf).forEach(([name, p]) => rec.attendants.push({ id: 'pumps-' + p.join('-'), name, pumps: p.join(','), expected: 0, cash: 0, mpesa: 0, card: 0 }));
+  }
   function prepare(db, rec, existing, user) {
     attachInvoices(db, rec, existing, user);
+    applyRoster(db, rec, existing, user);
     const paid = debtReceived(db, rec.station, rec.report_date);
     rec.debt_collected = paid.total; rec.debt_collected_count = paid.count;
     const prices = effectivePrices(db, rec.station, rec.report_date);
@@ -390,7 +405,7 @@
 
   // ── Example data for a first visit ─────────────────────────────────────────
   function seed() {
-    const db = { version: 7, seq: {}, users: [], records: [], versions: [], prices: [], alerts: [], customers: [],
+    const db = { version: 8, seq: {}, users: [], records: [], versions: [], prices: [], alerts: [], customers: [],
       payments: [], uploads: {}, settings: { ...DEFAULT_SETTINGS, company_name: 'Example Fuels Ltd' } };
     memory = db;
     const t = kenyaToday();
@@ -458,6 +473,9 @@
     saveRecord(db, { ...y, exp_maint: 2500 }, owner);
     db.payments.push({ id: nextId(db, 'payment'), customer_id: 1, paid_on: daysBefore(t, 1), amount: 5000, method: 'M-Pesa',
       reference: 'RGK7ABC123', station: 'Ngeria Branch', by_user: 'mary', at: nowIso(), voided_at: null });
+    // Pump assignments for the example branch (after the example days, which predate them)
+    db.roster = { 'Ngeria Branch': { p1: 'Example: Brian Otieno', d1: 'Example: Brian Otieno', p2: 'Example: Grace Akinyi', d2: 'Example: Grace Akinyi' } };
+    db.rosterMeta = { 'Ngeria Branch': { set_by: 'mary', set_at: nowIso() } };
     save();
     return db;
   }
@@ -681,6 +699,21 @@
     if (path === '/api/credit/unpaid') {
       const list = unpaid(db, scope(pu, q.station));
       return { invoices: list, count: list.length, total: r2(list.reduce((t, i) => t + i.unpaid, 0)), overdue_days: db.settings.credit_overdue_days ?? 7 };
+    }
+    if (path === '/api/roster') {
+      db.roster = db.roster || {};
+      if (method === 'PUT') {
+        if (!['manager', 'admin'].includes(pu.role)) fail(403, 'Only the branch manager or an admin can assign pumps');
+        const st = scope(pu, body.station);
+        const clean = {};
+        Object.entries(body.assignments || {}).forEach(([k, v]) => { const n = String(v || '').replace(/\s+/g, ' ').trim(); if (n && PUMPS.some(p => p[0] === k)) clean[k] = n; });
+        db.roster[st] = clean; db.rosterMeta = { ...(db.rosterMeta || {}), [st]: { set_by: pu.username, set_at: nowIso() } };
+        return { station: st, assignments: clean, ...db.rosterMeta[st] };
+      }
+      const st = scope(pu, q.station);
+      const names = [...new Set(db.users.filter(u => u.station === st && u.role === 'staff').map(u => u.full_name || u.username)
+        .concat(live(db).filter(r => r.station === st).flatMap(r => (r.attendants || []).map(a => a.name))).filter(Boolean))].sort();
+      return { station: st, assignments: db.roster[st] || {}, ...((db.rosterMeta || {})[st] || { set_by: null, set_at: null }), names };
     }
     if (path === '/api/credit/received') {
       const st = scope(pu, q.station), date = q.date || kenyaToday();

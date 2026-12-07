@@ -2,9 +2,9 @@
    App files are cached; /api calls always go to the network (records live on
    the server, the page keeps its own read-only copy for offline viewing).
    Bump VERSION whenever frontend files change so phones pick up the update. */
-const VERSION = 'pk-v31';
+const VERSION = 'pk-v32';
 const SHELL = [
-  '/', '/index.html', '/css/styles.css?v=30', '/js/i18n.js?v=30', '/js/app.js?v=30', '/manifest.webmanifest',
+  '/', '/index.html', '/css/styles.css?v=31', '/js/i18n.js?v=31', '/js/app.js?v=31', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'
 ];
 

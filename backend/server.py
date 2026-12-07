@@ -49,6 +49,7 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/reports/vat?month=YYYY-MM&station=       (.csv; managers and admins)   GET /api/tax-rates
     GET    /api/credit/received?station=&date=   (credit customers' payments at the station that day)
     GET    /api/credit/unpaid?station=           (credit invoices not yet paid, oldest first)
+    GET|PUT /api/roster?station= {assignments: {p1: name…}}   (who works which pump; PUT: manager, admin)
     GET    /api/branding   (no sign-in: the company name)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
@@ -543,6 +544,40 @@ class Store:
                                   (name, "system", now_iso()))
         self.conn.commit()
 
+    # ── Who works which pump (set by the branch manager or admin) ──
+    def _roster_table(self):
+        self.conn.execute("""CREATE TABLE IF NOT EXISTS pump_roster (
+            station TEXT NOT NULL, pump TEXT NOT NULL, attendant TEXT NOT NULL,
+            set_by TEXT NOT NULL, set_at TEXT NOT NULL, PRIMARY KEY (station, pump))""")
+
+    def roster(self, station):
+        with self.lock:
+            self._roster_table()
+            rows = self.conn.execute("SELECT pump, attendant, set_by, set_at FROM pump_roster WHERE station = ?",
+                                     (station,)).fetchall()
+        return {r["pump"]: r["attendant"] for r in rows if r["pump"] in PUMP_FUEL}, \
+            max(((r["set_at"], r["set_by"]) for r in rows), default=(None, None))
+
+    def set_roster(self, station, assignments, by):
+        clean = {}
+        for pid, name in (assignments or {}).items():
+            pid = str(pid).strip().lower()
+            name = " ".join(str(name or "").split())
+            if pid not in PUMP_FUEL:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Unknown pump %s" % pid)
+            if len(name) > 60 or any(ch in name for ch in "<>{}"):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Check the attendant's name for pump %s" % pid.upper())
+            if name:
+                clean[pid] = name
+        with self.lock:
+            self._roster_table()
+            self.conn.execute("DELETE FROM pump_roster WHERE station = ?", (station,))
+            for pid, name in clean.items():
+                self.conn.execute("INSERT INTO pump_roster (station, pump, attendant, set_by, set_at) VALUES (?, ?, ?, ?, ?)",
+                                  (station, pid, name, by, now_iso()))
+            self.conn.commit()
+        return self.roster(station)
+
     # ── Branches ──
     def stations(self):
         with self.lock:
@@ -590,7 +625,7 @@ class Store:
                 c.execute("UPDATE record_versions SET data = json_set(data, '$.station', ?) "
                           "WHERE json_extract(data, '$.station') = ?", (new, old))
                 c.execute("UPDATE record_versions SET station = ? WHERE station = ?", (new, old))
-                for table in ("users", "prices", "credit_payments", "uploads", "mpesa_payments"):
+                for table in ("users", "prices", "credit_payments", "uploads", "mpesa_payments", "pump_roster"):
                     if table in tables:
                         c.execute("UPDATE %s SET station = ? WHERE station = ?" % table, (new, old))
                 if "alerts" in tables:
@@ -615,6 +650,8 @@ class Store:
                                % (name, used, users))
             self.conn.execute("DELETE FROM stations WHERE name = ?", (name,))
             self.conn.execute("DELETE FROM prices WHERE station = ?", (name,))
+            self._roster_table()
+            self.conn.execute("DELETE FROM pump_roster WHERE station = ?", (name,))
             if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'mpesa_payments'").fetchone():
                 self.conn.execute("UPDATE mpesa_payments SET station = NULL WHERE station = ?", (name,))
             self.conn.commit()
@@ -1356,6 +1393,40 @@ class Handler(BaseHTTPRequestHandler):
             return user["station"]
         return requested or None
 
+    def _attendant_names(self, station):
+        """Names to suggest: the branch's staff accounts and attendants from recent days."""
+        names = [u["display_name"] for u in self.auth.list() if u["station"] == station and u["role"] == "staff"]
+        for r in self.store.list(station, limit=30):
+            names += [a.get("name") for a in r.get("attendants") or [] if a.get("name")]
+        return sorted({n.strip() for n in names if n and n.strip()}, key=str.lower)
+
+    def _apply_pump_assignments(self, rec, existing, user, submitted):
+        """Who works which pump is decided by the branch manager or admin, never by staff. A manager
+        or admin saving the day sets it (their ticks, or else the day's or the branch's list); a staff
+        save keeps the day's saved assignments, or else the branch's list. Every assigned attendant
+        is on the day — one left off is put back with nothing handed in, so a shortage still shows."""
+        if user["role"] in ("manager", "admin") and submitted:
+            assign = dict(submitted)
+        elif (existing or {}).get("pump_assignments"):
+            assign = dict(existing["pump_assignments"])
+        else:
+            assign = self.store.roster(rec["station"])[0]
+        assign = {pid: " ".join(str(n).split())[:60] for pid, n in assign.items() if pid in PUMP_FUEL and str(n).strip()}
+        rec["pump_assignments"] = assign
+        pumps_of = {}
+        for pid, _ in PUMPS:
+            if pid in assign:
+                key = assign[pid].lower()
+                pumps_of.setdefault(key, [assign[pid], []])[1].append(pid)
+        attendants = rec.get("attendants") or []
+        for a in attendants:
+            key = str(a.get("name") or "").strip().lower()
+            a["pumps"] = ",".join(pumps_of.pop(key)[1]) if key in pumps_of else ""
+        for key, (name, pids) in pumps_of.items():
+            attendants.append({"id": "pumps-" + "-".join(pids), "name": name, "pumps": ",".join(pids),
+                               "expected": 0, "cash": 0, "mpesa": 0, "card": 0})
+        rec["attendants"] = attendants
+
     def _refresh_days(self, days):
         """Money that arrives after a day was saved — a credit customer paying at the station, or a
         payment Safaricom reports late — updates that day's figures and alerts straight away."""
@@ -1458,6 +1529,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.BAD_REQUEST, "Pump %s is given to both %s and %s"
                                    % (pid.upper(), owner[pid], a.get("name") or "another attendant"))
                 owner[pid] = a.get("name") or "an attendant"
+        self._apply_pump_assignments(rec, existing, user, owner)
 
     def _own_record(self, user, rec_id, deleted=False):
         rec = self.store.get(rec_id, deleted=deleted)
@@ -1798,6 +1870,23 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, {"purged": 1})
 
         # ── Credit customer accounts ──
+        if path == "/api/roster":
+            if m == "GET":
+                station = self._station_scope(user, q.get("station"))
+                if not station or not self.store.has_station(station):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Choose a branch")
+                assign, (at, by) = self.store.roster(station)
+                return self._json(HTTPStatus.OK, {"station": station, "assignments": assign, "set_at": at, "set_by": by,
+                                                  "names": self._attendant_names(station)})
+            if m == "PUT":
+                if user["role"] not in ("manager", "admin"):
+                    raise ApiError(HTTPStatus.FORBIDDEN, "Only the branch manager or an admin can assign pumps")
+                body = self._body()
+                station = self._station_scope(user, body.get("station"))
+                if not station or not self.store.has_station(station):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Choose a branch")
+                assign, (at, by) = self.store.set_roster(station, body.get("assignments"), user["username"])
+                return self._json(HTTPStatus.OK, {"station": station, "assignments": assign, "set_at": at, "set_by": by})
         if path == "/api/credit/unpaid" and m == "GET":
             station = self._station_scope(user, q.get("station"))
             items = self.credit.unpaid(station, today())

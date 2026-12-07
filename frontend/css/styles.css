@@ -437,4 +437,17 @@ body.is-staff .no-staff{display:none!important}
 
 /* A pump already given to another attendant today */
 .chk.off{opacity:.45}
-#atPumps{display:flex;flex-wrap:wrap;gap:8px 16px}
+
+/* ⛽ Pump assignments */
+.roster-box{border:1px dashed var(--brd);border-radius:9px;padding:12px 14px;margin-bottom:12px}
+.roster-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:10px;font-family:var(--mono);font-size:.78rem}
+.roster-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px 12px}
+.roster-row{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:.76rem}
+.roster-row b{width:26px;color:var(--acc)}
+.roster-row input{flex:1;min-width:0;padding:6px 8px}
+.att-money{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:6px}
+.att-money label{display:flex;align-items:center;gap:4px;font-family:var(--mono);font-size:.68rem;color:var(--mut)}
+.att-money input{width:96px;padding:5px 7px}
+
+/* Anything marked hidden stays hidden, whatever its display style */
+[hidden]{display:none!important}
