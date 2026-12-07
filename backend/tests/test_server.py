@@ -1446,7 +1446,7 @@ class AttendantPumpsTest(ServerCase):
     """An attendant given pumps has their sales worked out from those pumps, not typed."""
 
     def test_sales_come_from_their_pumps(self):
-        staff = Client(self.base).login("kisumu")
+        staff = Client(self.base).login("kmanager")                                # managers assign pumps
         day = {"report_date": "2026-10-15", "station": "Moiben Branch", "petrol_price": 200, "diesel_price": 170,
                "pump_p1_open": 1000, "pump_p1_close": 1120, "pump_p1_rtt": 20,          # 100 L sold
                "pump_d1_open": 500, "pump_d1_close": 550,                                # 50 L
@@ -1502,3 +1502,51 @@ class LatePaymentsTest(ServerCase):
         kinds = [a["kind"] for a in self.admin.req("GET", "/api/alerts")[1]["alerts"]]
         self.assertIn("mpesa_mismatch", kinds)                                     # typed 20,000 vs 18,000
         h.store.conn.execute("UPDATE stations SET mpesa_shortcode = NULL"); h.store.conn.commit()
+
+
+class PumpRosterTest(ServerCase):
+    """Managers and admins decide who works which pump; staff can't change it."""
+
+    def setUp(self):
+        super().setUp()
+        self.httpd.RequestHandlerClass.store.set_roster("Moiben Branch", {}, "t")
+
+    DAY = {"report_date": "2026-10-15", "station": "Moiben Branch", "petrol_price": 200, "diesel_price": 170,
+           "pump_p1_open": 0, "pump_p1_close": 100, "pump_p2_open": 0, "pump_p2_close": 10,
+           "pump_d1_open": 0, "pump_d1_close": 50}
+
+    def test_staff_follow_the_managers_assignments(self):
+        staff, mgr = Client(self.base).login("kisumu"), Client(self.base).login("kmanager")
+        roster = {"p1": "Brian Otieno", "d1": "brian otieno", "p2": "Mary"}
+        self.assertEqual(staff.req("PUT", "/api/roster", {"assignments": roster})[0], 403)
+        self.assertEqual(mgr.req("PUT", "/api/roster", {"station": "Ngeria Branch", "assignments": roster})[0], 403)
+        self.assertEqual(mgr.req("PUT", "/api/roster", {"assignments": {"x9": "A"}})[0], 400)
+        res = mgr.req("PUT", "/api/roster", {"assignments": roster})[1]
+        self.assertEqual((res["assignments"], res["set_by"]), (roster, "kmanager"))
+        got = staff.req("GET", "/api/roster")[1]
+        self.assertEqual(got["assignments"], roster)
+        # Staff try to take Mary's pump and leave her off the day
+        day = {**self.DAY, "attendants": [{"id": 1, "name": "Brian Otieno", "pumps": "p1,p2,d1,d2",
+                                           "cash": 28500, "mpesa": 0}]}
+        rec = staff.req("POST", "/api/records", day)[1]["record"]
+        brian, mary = rec["attendants"]
+        self.assertEqual((brian["pumps"], brian["expected"]), ("p1,d1", 100 * 200 + 50 * 170))
+        self.assertEqual((mary["name"], mary["pumps"], mary["expected"], mary["cash"]), ("Mary", "p2", 2000, 0))
+        self.assertEqual(rec["attendant_shortage_total"], 2000)                     # Mary's money is missing
+        self.assertEqual(rec["pump_assignments"], roster)
+        # A changed list doesn't rewrite a day already saved…
+        mgr.req("PUT", "/api/roster", {"assignments": {"p1": "Mary", "p2": "Mary", "d1": "Mary"}})
+        rec = staff.req("POST", "/api/records", day)[1]["record"]
+        self.assertEqual([(a["name"], a["pumps"]) for a in rec["attendants"]], [("Brian Otieno", "p1,d1"), ("Mary", "p2")])
+        # …but the manager can correct that day
+        fix = {**day, "attendants": [{"id": 1, "name": "Brian Otieno", "pumps": "p1"},
+                                     {"id": 2, "name": "Mary", "pumps": "p2,d1"}]}
+        rec = mgr.req("POST", "/api/records", fix)[1]["record"]
+        self.assertEqual(rec["pump_assignments"], {"p1": "Brian Otieno", "p2": "Mary", "d1": "Mary"})
+        # and a new day starts from the current list
+        rec = staff.req("POST", "/api/records", {**day, "report_date": "2026-10-14"})[1]["record"]
+        self.assertEqual({a["name"]: a["pumps"] for a in rec["attendants"]}, {"Brian Otieno": "", "Mary": "p1,p2,d1"})
+        # renaming the branch carries the list with it
+        self.admin.req("PUT", "/api/stations/Moiben%20Branch", {"name": "Moiben Town Branch"})
+        self.assertEqual(self.admin.req("GET", "/api/roster?station=Moiben%20Town%20Branch")[1]["assignments"]["p1"], "Mary")
+        self.admin.req("PUT", "/api/stations/Moiben%20Town%20Branch", {"name": "Moiben Branch"})

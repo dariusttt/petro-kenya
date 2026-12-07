@@ -70,12 +70,18 @@ add a volume mounted at `/data`, and set `PK_DB=/data/petrokenya.sqlite3`,
 
 ## Attendants and their pumps
 
-On **💳 Payments → 👷 Cash per Attendant**, tick the pumps each attendant works today. Their sales are
-then worked out from those pumps' meters (less fuel returned to tank), less the credit invoices they
-served (the invoice form's **Served by**), so nobody types them; the server works them out again on
-save. A pump can belong to only one attendant per day, and a pump that sold fuel without an attendant
-is pointed out. Card payments handed in count alongside cash and M-Pesa. An attendant with no pumps
-ticked keeps a typed sales figure, as before.
+**Who works which pump is decided by the branch manager or an admin.** On **💳 Payments → 👷 Cash
+per Attendant → ⛽ Pump Assignments** they type a name against each pump and tap **💾 Save Pump
+Assignments**. The list stays in force until they change it, and each new day starts from it. Staff see
+it but can't change it — and the server enforces that: a staff save takes the pumps from the day's saved
+assignments (or the branch's list), and an assigned attendant left off the day is put back with nothing
+handed in, so their shortage still shows. A manager or admin can correct a particular day by changing
+the assignments and saving that day; days already saved keep the assignments they were saved with.
+
+Each attendant's sales are worked out from their pumps' meters (less fuel returned to tank), less the
+credit invoices they served (the invoice form's **Served by**). Staff type only what each attendant
+handed in (cash, M-Pesa, card) in their row. A pump that sold fuel without an attendant is pointed out.
+Someone without pumps (a helper) can still be added by hand with a typed sales figure.
 
 ## Fuelling now, paying later (credit customers)
 

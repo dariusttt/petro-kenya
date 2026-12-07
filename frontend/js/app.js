@@ -1199,7 +1199,7 @@ function updateUI() {
   $('rttTotal').textContent = rttAll > 0 ? fmtL(rttAll) + ' L returned' : '';
 
   // Attendants' sales follow their pumps' readings
-  renderAttendants();
+  updateAttendantFigures();
 
   // Tank dip reconciliation rows
   updateDipRow('p', c.pL, c.pExpectedStock, c.pDipVariance, c.pDipHasData);
@@ -1385,67 +1385,135 @@ function addAttendant() {
   if (ATTENDANTS.some(a => a.name.trim().toLowerCase() === name.toLowerCase())) {
     toast('⚠️ ' + name + ' is already on today\'s list', true); return;
   }
-  const pumps = [...document.querySelectorAll('#atPumps input:checked')].map(c => c.value).join(',');
-  ATTENDANTS.push({ id: Date.now(), name, pumps, expected: fv('atExpected'), cash: fv('atCash'), mpesa: fv('atMpesa'), card: fv('atCard') });
+  // Added by hand = no pumps (pumps come only from the manager's assignments)
+  ATTENDANTS.push({ id: Date.now(), name, pumps: '', expected: fv('atExpected'), cash: fv('atCash'), mpesa: fv('atMpesa'), card: fv('atCard') });
   ['atName','atExpected','atCash','atMpesa','atCard'].forEach(id => $(id).value = '');
   renderAttendants();
   $('atName').focus();
 }
 
 function deleteAttendant(id) {
-  ATTENDANTS = ATTENDANTS.filter(a => a.id !== id);
+  ATTENDANTS = ATTENDANTS.filter(a => String(a.id) !== String(id));
   renderAttendants();
+  renderRoster();
 }
 
+const attKey = a => String(a.id).replace(/[^A-Za-z0-9_-]/g, '_');
+
+// Money an attendant handed in, typed in their row (updates the figures without rebuilding the row)
+function setAttMoney(id, field, value) {
+  const a = ATTENDANTS.find(x => String(x.id) === String(id));
+  if (!a) return;
+  a[field] = num(value);
+  updateAttendantFigures();
+}
+
+// Rows: name, pumps, sales, and boxes for cash / M-Pesa / card handed in
 function renderAttendants() {
   const list = $('attendantsList');
   if (!list) return;
-  let short = 0, over = 0;
+  const isStaff = USER && USER.role === 'staff';
+  const money = (a, f, label) => `<label>${label} <input type="number" step="0.01" value="${a[f] ? num(a[f]) : ''}" placeholder="0"
+      oninput="setAttMoney('${esc(String(a.id))}','${f}',this.value)"></label>`;
   list.innerHTML = ATTENDANTS.length ? ATTENDANTS.map(a => {
-    const ids = attendantPumps(a);
-    if (ids.length) a.expected = attendantSales(a);         // from their pumps, kept up to date
-    const diff = (a.cash || 0) + (a.mpesa || 0) + (a.card || 0) - (a.expected || 0);
-    if (diff < 0) short -= diff; else over += diff;
-    const state = Math.abs(diff) < 1 ? '<b class="ok">Balanced</b>'
-      : diff < 0 ? `<b class="bad">Short KES ${fmt(-diff)}</b>` : `<b>Over KES ${fmt(diff)}</b>`;
+    const ids = attendantPumps(a), k = attKey(a);
     return `<div class="item-row">
       <span class="grow"><b translate="no">${esc(a.name)}</b>${ids.length ? ' <small>⛽ ' + ids.map(i => i.toUpperCase()).join(' · ') + '</small>' : ''}
-        <br><small>${t("Sales")} KES ${fmt(a.expected)}${ids.length ? ' (from pumps)' : ' (typed)'} · ${t("Cash")} KES ${fmt(a.cash)} · M-Pesa KES ${fmt(a.mpesa)}${a.card ? ' · Card KES ' + fmt(a.card) : ''}</small></span>
-      <span>${state}</span>
-      <button class="btn btn-r btn-xs" onclick="deleteAttendant(${Number(a.id)})">✕</button>
+        <br><small>${t("Sales")} <span id="att-exp-${k}">KES 0</span>${ids.length ? ' (from pumps)' : ' (typed)'}</small>
+        <div class="att-money">${money(a, 'cash', t('Cash'))}${money(a, 'mpesa', 'M-Pesa')}${money(a, 'card', 'Card')}</div></span>
+      <span id="att-state-${k}"></span>
+      ${isStaff && ids.length ? '' : `<button class="btn btn-r btn-xs" onclick="deleteAttendant('${esc(String(a.id))}')">✕</button>`}
     </div>`;
-  }).join('') : '<div style="font-family:var(--mono);font-size:.74rem;color:var(--mut)">No attendants added for this day.</div>';
-  $('atCount').textContent = ATTENDANTS.length;
-  $('atShort').textContent = 'KES ' + fmt(short);
-  $('atOver').textContent = 'KES ' + fmt(over);
-  // Suggest names used on earlier days
-  const names = [...new Set(RECS.flatMap(r => (r.attendants || []).map(a => a.name)).filter(Boolean))].sort();
+  }).join('') : '<div style="font-family:var(--mono);font-size:.74rem;color:var(--mut)">No attendants for this day yet.</div>';
+  // Suggest names used on earlier days and the branch's staff
+  const names = [...new Set(RECS.flatMap(r => (r.attendants || []).map(a => a.name)).concat((ROSTER && ROSTER.names) || []).filter(Boolean))].sort();
   $('atNames').innerHTML = names.map(n => `<option value="${esc(n)}"></option>`).join('');
-  // Pump buttons for the next attendant: pumps already given out today can't be picked again
-  const taken = {};
-  ATTENDANTS.forEach(a => attendantPumps(a).forEach(id => { taken[id] = a.name; }));
-  const ticked = new Set([...document.querySelectorAll('#atPumps input:checked')].map(c => c.value));
-  $('atPumps').innerHTML = PUMPS.map(([id]) => `<label class="chk${taken[id] ? ' off' : ''}"><input type="checkbox" value="${id}"
-      ${taken[id] ? 'disabled' : ticked.has(id) ? 'checked' : ''} onchange="atPumpsChanged()"> ${pumpName(id).replace('Pump ', '')}${
-      taken[id] ? ` <small translate="no">(${esc(taken[id])})</small>` : ''}</label>`).join('');
-  atPumpsChanged();
-  // Pumps that sold fuel but no attendant has
-  const loose = ATTENDANTS.some(a => attendantPumps(a).length)
-    ? PUMPS.filter(([id]) => !taken[id] && pumpSold(id, '') > 0).map(([id]) => `${id.toUpperCase()} (${fmtL(pumpSold(id, ''))} L)`) : [];
-  $('atUnassigned').hidden = !loose.length;
-  $('atUnassigned').textContent = loose.length ? '⚠️ Sold fuel but not given to any attendant: ' + loose.join(', ') : '';
   // Credit invoices can say which attendant served the customer
   const sel = $('invAttendant'), keep = sel.value;
   sel.innerHTML = '<option value="">— not set —</option>' + ATTENDANTS.map(a => `<option translate="no">${esc(a.name)}</option>`).join('');
   sel.value = ATTENDANTS.some(a => a.name === keep) ? keep : '';
+  updateAttendantFigures();
 }
 
-// With pumps picked, their sales are worked out — not typed
-function atPumpsChanged() {
-  const picked = document.querySelectorAll('#atPumps input:checked').length;
-  $('atExpected').readOnly = picked > 0;
-  if (picked) $('atExpected').value = '';
-  $('atExpected').placeholder = picked ? 'worked out from their pumps' : '0.00';
+// Sales and short / over for each attendant, kept up to date as readings come in
+function updateAttendantFigures() {
+  let short = 0, over = 0;
+  ATTENDANTS.forEach(a => {
+    if (attendantPumps(a).length) a.expected = attendantSales(a);
+    const diff = num(a.cash) + num(a.mpesa) + num(a.card) - num(a.expected), k = attKey(a);
+    if (diff < 0) short -= diff; else over += diff;
+    if ($('att-exp-' + k)) $('att-exp-' + k).textContent = 'KES ' + fmt(num(a.expected));
+    if ($('att-state-' + k)) $('att-state-' + k).innerHTML = Math.abs(diff) < 1 ? '<b class="ok">Balanced</b>'
+      : diff < 0 ? `<b class="bad">Short KES ${fmt(-diff)}</b>` : `<b>Over KES ${fmt(diff)}</b>`;
+  });
+  $('atCount').textContent = ATTENDANTS.length;
+  $('atShort').textContent = 'KES ' + fmt(short);
+  $('atOver').textContent = 'KES ' + fmt(over);
+  // Pumps that sold fuel but no attendant has
+  const taken = {};
+  ATTENDANTS.forEach(a => attendantPumps(a).forEach(id => { taken[id] = a.name; }));
+  const loose = PUMPS.filter(([id]) => !taken[id] && pumpSold(id, '') > 0).map(([id]) => `${id.toUpperCase()} (${fmtL(pumpSold(id, ''))} L)`);
+  $('atUnassigned').hidden = !loose.length || !Object.keys(taken).length;
+  $('atUnassigned').textContent = loose.length ? '⚠️ Sold fuel but not given to any attendant: ' + loose.join(', ') : '';
+}
+
+// ── Pump assignments: the branch manager or admin decides who works which pump ──
+let ROSTER = null;   // { station, assignments: {p1: name}, set_at, set_by, names }
+const ROSTER_KEY = 'pk_roster_v1';
+
+async function loadRoster() {
+  const station = sv('fStation');
+  if (!USER || !station) { ROSTER = null; return; }
+  const cache = storeGet(ROSTER_KEY) || {};
+  try {
+    ROSTER = await api('GET', '/roster?station=' + encodeURIComponent(station));
+    storeSet(ROSTER_KEY, { ...cache, [station]: ROSTER });
+  } catch (e) { ROSTER = cache[station] || { station, assignments: {}, names: [] }; }
+}
+
+// What applies to the day on screen: its attendants' pumps
+function dayAssignments() {
+  const out = {};
+  ATTENDANTS.forEach(a => attendantPumps(a).forEach(id => { out[id] = a.name; }));
+  return out;
+}
+
+// Give each attendant the pumps in `assign`; anyone in it who isn't on the day yet is added
+function applyAssignmentsToDay(assign) {
+  const pumpsOf = {};
+  PUMPS.forEach(([id]) => { const n = (assign[id] || '').trim(); if (n) (pumpsOf[n.toLowerCase()] = pumpsOf[n.toLowerCase()] || [n, []])[1].push(id); });
+  ATTENDANTS.forEach(a => {
+    const key = String(a.name || '').trim().toLowerCase();
+    a.pumps = pumpsOf[key] ? pumpsOf[key][1].join(',') : '';
+    delete pumpsOf[key];
+  });
+  Object.values(pumpsOf).forEach(([name, ids]) =>
+    ATTENDANTS.push({ id: 'pumps-' + ids.join('-'), name, pumps: ids.join(','), expected: 0, cash: 0, mpesa: 0, card: 0 }));
+  renderAttendants();
+  renderRoster();
+}
+
+function renderRoster() {
+  const canEdit = canApprove();               // branch managers and admins
+  const assign = dayAssignments();
+  $('rosterGrid').innerHTML = PUMPS.map(([id]) => `<div class="roster-row"><b>${id.toUpperCase()}</b>${canEdit
+    ? `<input type="text" id="ros-${id}" list="atNames" value="${esc(assign[id] || '')}" placeholder="nobody" autocomplete="off">`
+    : `<span translate="no">${esc(assign[id] || '—')}</span>`}</div>`).join('');
+  $('rosterActions').hidden = !canEdit;
+  const by = ROSTER && ROSTER.set_by ? `Set by ${ROSTER.set_by} · ${new Date(ROSTER.set_at).toLocaleDateString(LOCALE)}` : 'Not set yet';
+  $('rosterNote').textContent = canEdit ? by + ' — stays in force until changed' : by + ' — only the branch manager or an admin can change it';
+}
+
+async function saveRoster() {
+  if (!requireOnline('save pump assignments')) return;
+  const assignments = {};
+  PUMPS.forEach(([id]) => { const v = sv('ros-' + id); if (v) assignments[id] = v; });
+  try {
+    ROSTER = { ...(ROSTER || {}), ...(await api('PUT', '/roster', { station: sv('fStation'), assignments })) };
+    applyAssignmentsToDay(assignments);
+    toast(currentRecord() ? '✅ Pump assignments saved — tap 💾 Save to apply them to this day too'
+      : '✅ Pump assignments saved — they apply from today until changed');
+  } catch (e) { toast('⚠️ ' + e.message, true); }
 }
 
 // ── Credit accounts ───────────────────────────────────────────────────────────
@@ -2027,6 +2095,12 @@ function loadRecordForDateAndStation() {
   applyOwnerPrices();
   loadMpesaPayments();
   loadDebtPayments();
+  // A day not saved yet starts from the branch's pump assignments
+  loadRoster().then(() => {
+    if (sv('fStation') !== station || sv('fDate') !== date) return;
+    if (!currentRecord() && ROSTER && !ATTENDANTS.some(a => attendantPumps(a).length)) applyAssignmentsToDay(ROSTER.assignments || {});
+    else renderRoster();
+  });
 }
 
 // ── Opening readings: today's openings should equal the previous saved day's closings ─
@@ -2282,6 +2356,7 @@ async function saveRec() {
     toast((res.created ? '✅ Record saved — ' : '✅ Record updated — ') + rec.report_date + ' · ' + rec.station);
     // The server links each invoice to its account (making one-time accounts): keep its version
     if (res.record && Array.isArray(res.record.invoices)) { INVOICES = res.record.invoices; renderInvoices(); }
+    if (res.record && Array.isArray(res.record.attendants)) { ATTENDANTS = res.record.attendants; renderAttendants(); renderRoster(); }
     await refreshRecs();
     refreshAlerts();
     loadCustomers();
