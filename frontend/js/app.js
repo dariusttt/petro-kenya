@@ -1236,18 +1236,15 @@ function updateUI() {
   $('pvProfit').style.color = c.netProfit >= 0 ? 'var(--acc)' : 'var(--red)';
   $('pvMargin').textContent = `Margin: ${c.profitMgn.toFixed(1)}%`;
 
-  // Variance
-  const vb = $('varBar');
-  if (Math.abs(c.variance) < 0.5) {
-    vb.className = 'var-bar ok';
-    vb.textContent = `✅ Sales vs Collected: Balanced (KES ${fmt(c.variance)})` + (c.debtIn ? ` · incl. KES ${fmt(c.debtIn)} paid on credit accounts` : '');
-  } else if (Math.abs(c.variance) < 10000) {
-    vb.className = 'var-bar warn';
-    vb.textContent = `⚠️ Variance: KES ${fmt(c.variance)} — Check credit/card entries` + (c.debtIn ? ` (KES ${fmt(c.debtIn)} paid on credit accounts is expected too)` : '');
-  } else {
-    vb.className = 'var-bar bad';
-    vb.textContent = `🚨 Large Variance: KES ${fmt(c.variance)} — Investigate discrepancy`;
-  }
+  // Variance: sales (+ money paid on credit accounts) against money collected — on Fuel Entry and Payments
+  const v = c.variance, gap = Math.abs(v);
+  const [cls, msg] = gap < 0.5 ? ['ok', '✅ Sales vs Collected: Balanced']
+    : gap < 10000 ? ['warn', `⚠️ Sales vs Collected: KES ${fmt(gap)} ${v > 0 ? 'short' : 'over'} — check the cash, M-Pesa, credit and card entries`]
+    : ['bad', `🚨 Sales vs Collected: KES ${fmt(gap)} ${v > 0 ? 'short' : 'over'} — investigate`];
+  ['varBar', 'payVarBar'].forEach(id => { $(id).className = 'var-bar ' + cls; $(id).textContent = msg; });
+  $('payVarSums').textContent = `Should be in: KES ${fmt(c.grossRev + c.debtIn)} (sales KES ${fmt(c.grossRev)}` +
+    (c.debtIn ? ` + paid on credit accounts KES ${fmt(c.debtIn)}` : '') + `) · Collected: KES ${fmt(c.collected)} ` +
+    `(M-Pesa ${fmt(c.mpesa)} + cash ${fmt(c.cash)} + credit ${fmt(c.credit)} + card ${fmt(c.card)})`;
 
   // Payments tab
   $('pMpesaPct').textContent = c.mpesaPct.toFixed(1)+'%';
