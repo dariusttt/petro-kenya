@@ -192,7 +192,7 @@ const SW = {
   // ── Record details ──
   'Fuel Sales': 'Mauzo ya Mafuta',
   'Pump Sales Meter Cross-Check': 'Ukaguzi wa Mita ya Mauzo', 'Branches (Admin)': 'Matawi (Msimamizi)', 'New branch name': 'Jina la tawi jipya',
-  'Add Branch': 'Ongeza Tawi', 'Their Sales (KES)': 'Mauzo Yao (KES)', 'Pump Assignments': 'Mgawanyo wa Pampu', 'Save Pump Assignments': 'Hifadhi Mgawanyo wa Pampu',
+  'Add Branch': 'Ongeza Tawi', 'Sales vs Collected: Balanced': 'Mauzo dhidi ya Pesa Iliyokusanywa: Sawa', 'Their Sales (KES)': 'Mauzo Yao (KES)', 'Pump Assignments': 'Mgawanyo wa Pampu', 'Save Pump Assignments': 'Hifadhi Mgawanyo wa Pampu',
   'Add someone without pumps (e.g. a helper):': 'Ongeza mtu asiye na pampu (mf. msaidizi):', 'No attendants for this day yet.': 'Bado hakuna wahudumu wa siku hii.',
   'Not set yet': 'Bado haijawekwa', 'nobody': 'hakuna', 'Their pumps today': 'Pampu zao leo', 'Served by (attendant)': 'Alihudumiwa na (mhudumu)',
   '— not set —': '— haijawekwa —', 'Card (KES)': 'Kadi (KES)', 'worked out from their pumps': 'imehesabiwa kutoka pampu zao',
@@ -334,6 +334,9 @@ const SW_PATTERNS = [
   [/^Margin: (.+)$/, 'Kiwango cha faida: $1'],
   [/^Branch added — (.+)$/, 'Tawi limeongezwa — $1'],
   [/^Branch removed — (.+)$/, 'Tawi limeondolewa — $1'],
+  [/^Sales vs Collected: KES ([\d.,]+) (short|over) — (check the cash, M-Pesa, credit and card entries|investigate)$/,
+    (m, a, w, d) => 'Mauzo dhidi ya Pesa Iliyokusanywa: KES ' + a + (w === 'short' ? ' pungufu' : ' ziada') +
+      (d === 'investigate' ? ' — chunguza' : ' — kagua pesa taslimu, M-Pesa, mkopo na kadi')],
   [/^Set by (.+?) · (.+?) — stays in force until changed$/, 'Imewekwa na $1 · $2 — inabaki hadi ibadilishwe'],
   [/^Set by (.+?) · (.+?) — only the branch manager or an admin can change it$/, 'Imewekwa na $1 · $2 — ni meneja wa tawi au msimamizi pekee anayeweza kuibadilisha'],
   [/^Not set yet — only the branch manager or an admin can change it$/, 'Bado haijawekwa — ni meneja wa tawi au msimamizi pekee anayeweza kuiweka'],
