@@ -219,7 +219,7 @@ async function sendResetCode(evt) {
   const btn = $('fpSendBtn');
   btn.disabled = true;
   try {
-    const res = await api('POST', '/password/forgot', { username: sv('fpUser') });
+    const res = await api('POST', '/password/forgot', { company: sv('loginCompany'), username: sv('fpUser') });
     $('fpSent').textContent = '✉️ ' + res.message + (res.preview_code ? ' (Website preview — your code is ' + res.preview_code + ')' : '');
     showForgotStep(2);
   } catch (e) { $('fpError').textContent = e.message; }
@@ -231,7 +231,7 @@ async function finishReset(evt) {
   btn.disabled = true;
   $('fpError').textContent = '';
   try {
-    await api('POST', '/password/reset', { username: sv('fpUser'), code: sv('fpCode'), new_password: $('fpNew').value });
+    await api('POST', '/password/reset', { company: sv('loginCompany'), username: sv('fpUser'), code: sv('fpCode'), new_password: $('fpNew').value });
     $('loginUser').value = sv('fpUser');
     $('loginPass').value = '';
     backToLogin('✅ Password changed — sign in with your new password.');
@@ -239,13 +239,38 @@ async function finishReset(evt) {
   finally { btn.disabled = false; }
 }
 
+// ── Company code: which company's data a sign-in opens. This phone remembers it. ──
+const COMPANY_KEY = 'pk_company';
+let COMPANY_INFO = storeGet(COMPANY_KEY);   // { code, name, home }
+
+function rememberCompany(c) {
+  if (!c || !c.code) return;
+  COMPANY_INFO = c;
+  storeSet(COMPANY_KEY, c);
+  if ($('loginCompany')) $('loginCompany').value = c.code;
+  storeSet(BRAND_KEY, { company_name: c.name || '' });   // the name at the top is this company's
+  applyBranding(c.name);
+}
+async function companyCodeChanged() {
+  const code = sv('loginCompany').toLowerCase();
+  $('loginCompany').value = code;
+  $('loginCompanyHint').textContent = '';
+  if (!code) return;
+  try {
+    const res = await api('GET', '/branding?company=' + encodeURIComponent(code));
+    if (res.found === false) { $('loginCompanyHint').textContent = '⚠️ No company with that code — check it with your administrator'; return; }
+    applyBranding(res.company_name);
+  } catch (e) { /* offline: checked when signing in */ }
+}
+
 function showLogin(msg) {
+  if (COMPANY_INFO && COMPANY_INFO.code && !sv('loginCompany')) $('loginCompany').value = COMPANY_INFO.code;
   $('loginError').textContent = msg || '';
   $('loginError').classList.remove('ok');
   $('forgotBox').hidden = true;
   $('loginForm').hidden = false;
   $('loginOverlay').classList.add('open');
-  setTimeout(() => $('loginUser').focus(), 50);
+  setTimeout(() => $(sv('loginCompany') ? 'loginUser' : 'loginCompany').focus(), 50);
 }
 
 async function doLogin(evt) {
@@ -254,9 +279,10 @@ async function doLogin(evt) {
   btn.disabled = true;
   $('loginError').textContent = '';
   try {
-    const res = await api('POST', '/login', { username: sv('loginUser'), password: $('loginPass').value });
+    const res = await api('POST', '/login', { company: sv('loginCompany'), username: sv('loginUser'), password: $('loginPass').value });
     USER = res.user;
     storeSet('pk_user', USER);
+    rememberCompany(res.company);
     $('loginPass').value = '';
     hidePasswords();
     $('loginOverlay').classList.remove('open');
@@ -586,6 +612,9 @@ function openAccount() {
   ['pwCurrent', 'pwNew'].forEach(id => $(id).value = '');
   ['adminGroup', 'companySec', 'stationsSec', 'usersSec', 'alertSettingsSec', 'taxSec', 'backupSec'].forEach(id => { $(id).hidden = !isAdmin; });
   if (isAdmin) {
+    const code = COMPANY_INFO && COMPANY_INFO.code;
+    $('coCodeNote').hidden = !code;
+    if (code) $('coCodeNote').innerHTML = `🔑 Company code: <b translate="no">${esc(code)}</b> — everyone types it when signing in on a new phone.`;
     $('coName').value = COMPANY;
     $('coSum').textContent = COMPANY || 'Not set — PetroKenya shows at the top';
     MP_EDITING = null; renderStationsAdmin(); loadMpesaStatus();
@@ -3296,7 +3325,9 @@ async function loadBranding() {
   const cached = storeGet(BRAND_KEY);                 // show it at once, even offline
   if (cached && typeof cached.company_name === 'string') applyBranding(cached.company_name);
   try {
-    const res = await api('GET', '/branding');
+    const code = COMPANY_INFO && COMPANY_INFO.code;
+    const res = await api('GET', '/branding' + (code ? '?company=' + encodeURIComponent(code) : ''));
+    if (res.found === false) return;
     storeSet(BRAND_KEY, res);
     applyBranding(res.company_name);
   } catch (e) { /* offline: the cached name stays */ }
@@ -3331,8 +3362,10 @@ async function init() {
 
   // Who is signed in? Offline, fall back to the last signed-in user (read-only)
   try {
-    USER = (await api('GET', '/me')).user;
+    const me = await api('GET', '/me');
+    USER = me.user;
     storeSet('pk_user', USER);
+    rememberCompany(me.company);
   } catch (e) {
     if (ONLINE) return;            // 401 → api() already opened the sign-in screen
     USER = storeGet('pk_user');

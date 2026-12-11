@@ -858,6 +858,8 @@ class Mpesa:
     (Daraja C2B). Settings: PK_MPESA_CONSUMER_KEY, PK_MPESA_CONSUMER_SECRET and PK_MPESA_ENV
     ("sandbox" while testing, "production" once Safaricom has approved Go Live)."""
 
+    hook_prefix = ""     # "<company code>/" for every company but the home one
+
     def __init__(self, store):
         self.store = store
         self.key = os.environ.get("PK_MPESA_CONSUMER_KEY", "").strip()
@@ -1028,7 +1030,7 @@ class Mpesa:
             raise Error(HTTPStatus.BAD_REQUEST, "Safaricom only reports payments to an https:// address — "
                                                 "connect from the hosted site, not a local copy")
         # Safaricom rejects addresses containing words such as "mpesa", hence /api/c2b/…
-        hook = "%s/api/c2b/%s" % (base_url.rstrip("/"), self.callback_secret())
+        hook = "%s/api/c2b/%s%s" % (base_url.rstrip("/"), self.hook_prefix, self.callback_secret())
         res = self._call("POST", self.register_path, {
             "ShortCode": b["shortcode"], "ResponseType": "Completed",
             "ConfirmationURL": hook + "/confirm", "ValidationURL": hook + "/validate"})
