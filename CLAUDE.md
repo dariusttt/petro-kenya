@@ -15,4 +15,5 @@
 - When frontend files change, bump the `?v=N` in `frontend/index.html` and `frontend/sw.js`
   and `VERSION` in `frontend/sw.js`, so installed phones pick up the update.
 - When the app changes, rebuild the website preview: `python3 preview/build_preview.py <out.html>`
-  (keep `preview/mock-api.js` in step with the server).
+  (keep `preview/mock-api.js` in step with the server). The preview is one company's app only;
+  the website pages (`welcome`, `terms`, `privacy`) and the owner dashboard (`owner`) need the real server.

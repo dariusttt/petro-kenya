@@ -1756,8 +1756,8 @@ class SignupTest(ServerCase):
         self.assertEqual(self.admin.req("POST", "/api/records", SAMPLE)[0], 201)
 
 
-class BillingTest(ServerCase):
-    """Subscription payments to the service's paybill add paid time, with receipts and reminders."""
+class BillingCase(ServerCase):
+    """A customer company on its trial, the paybill set, and email and SMS caught."""
 
     def setUp(self):
         super().setUp()
@@ -1787,6 +1787,11 @@ class BillingTest(ServerCase):
                 "TransAmount": str(amount), "BusinessShortCode": "400200", "BillRefNumber": ref, "MSISDN": phone,
                 "FirstName": "GRACE", "LastName": "BARAKA"}
         return Client(self.base).req("POST", "/api/billing/c2b/%s/confirm" % (secret or server.billing_secret(h.registry)), body)
+
+
+
+class BillingTest(BillingCase):
+    """Subscription payments to the service's paybill add paid time, with receipts and reminders."""
 
     def test_a_payment_adds_time_from_the_end_of_the_trial(self):
         h = self.httpd.RequestHandlerClass
@@ -1853,3 +1858,68 @@ class BillingTest(ServerCase):
         import zipfile
         with zipfile.ZipFile(os.path.join(h.backups.folder, made["name"])) as z:
             self.assertIn("platform.sqlite3", z.namelist())
+
+
+class OwnerTest(BillingCase):
+    """The owner dashboard: only the home company's admins; they run every customer's subscription."""
+
+    def test_only_the_owner_gets_in(self):
+        self.assertEqual(self.admin.req("GET", "/api/owner/overview")[0], 200)
+        self.assertTrue(self.admin.req("GET", "/api/me")[1]["user"]["owner"])
+        self.assertEqual(Client(self.base).login("kmanager").req("GET", "/api/owner/overview")[0], 403)
+        self.assertEqual(self.c.req("GET", "/api/owner/overview")[0], 403)          # a customer's admin
+        self.assertFalse(self.c.req("GET", "/api/me")[1]["user"]["owner"])
+        os.environ["PK_OWNERS"] = "someone-else"
+        try:
+            self.assertEqual(self.admin.req("GET", "/api/owner/overview")[0], 403)
+        finally:
+            del os.environ["PK_OWNERS"]
+
+    def test_the_owner_runs_customers_subscriptions(self):
+        h = self.httpd.RequestHandlerClass
+        cid = self.company["id"]
+        ov = self.admin.req("GET", "/api/owner/overview")[1]
+        self.assertEqual((ov["totals"]["customers"], ov["totals"]["trial"], ov["totals"]["trial_monthly"]), (1, 1, 3000))
+        row = next(r for r in ov["companies"] if r["code"] == "baraka-petroleum")
+        self.assertEqual((row["branches"], row["users"], row["subscription"]["status"]), (["Eldoret Town"], 1, "trial"))
+        # A cash payment, recorded by the owner
+        status, res, _ = self.admin.req("POST", "/api/owner/companies/%d/payments" % cid,
+                                        {"amount": 6000, "method": "cash", "reference": "Paid at the office"})
+        self.assertEqual((status, res["payment"]["days_added"], res["payment"]["paid_until_after"]), (201, 60, "2027-01-13"))
+        ov = self.admin.req("GET", "/api/owner/overview")[1]
+        self.assertEqual((ov["totals"]["active"], ov["totals"]["monthly_income"], ov["totals"]["received_total"]),
+                         (1, 3000, 6000))
+        r = self.admin.opener.open(self.base + "/api/owner/payments/%d/receipt.pdf" % res["payment"]["id"])
+        self.assertTrue(r.read().startswith(b"%PDF"))
+        # Its own price, a longer trial, then paused and resumed
+        self.admin.req("PUT", "/api/owner/companies/%d" % cid, {"price_per_branch": 2500, "notes": "Pilot"})
+        self.assertEqual(self.c.req("GET", "/api/subscription")[1]["subscription"]["monthly"], 2500)
+        got = self.admin.req("PUT", "/api/owner/companies/%d" % cid, {"extend_trial_days": 14})[1]["company"]
+        self.assertEqual(got["trial_ends"], "2026-11-28")
+        self.admin.req("PUT", "/api/owner/companies/%d" % cid, {"suspended": True, "suspended_reason": "Asked to stop"})
+        self.assertEqual(self.c.req("POST", "/api/stations", {"name": "Iten Road"})[0], 402)
+        self.admin.req("PUT", "/api/owner/companies/%d" % cid, {"suspended": False})
+        self.assertEqual(self.c.req("POST", "/api/stations", {"name": "Iten Road"})[0], 201)
+        self.assertEqual(self.admin.req("PUT", "/api/owner/companies/%d" % h.registry.home()["id"], {"free": 0})[0], 400)
+        # An unmatched M-Pesa payment, given to the right company
+        self.pay("QD1", 5000, ref="BARAKA")
+        pid = self.admin.req("GET", "/api/owner/overview")[1]["unmatched"][0]["id"]
+        res = self.admin.req("POST", "/api/owner/payments/%d/assign" % pid, {"company_id": cid})[1]
+        self.assertEqual(res["payment"]["company_id"], cid)
+        self.assertEqual(self.admin.req("POST", "/api/owner/payments/%d/assign" % pid, {"company_id": cid})[0], 409)
+        # The plan
+        plan = self.admin.req("PUT", "/api/owner/plan", {"price_per_branch": 3500, "trial_days": 14})[1]["plan"]
+        self.assertEqual((plan["price_per_branch"], plan["trial_days"]), (3500, 14))
+        self.assertEqual(self.admin.req("PUT", "/api/owner/plan", {"billing_shortcode": "12"})[0], 400)
+        self.assertEqual(self.admin.req("POST", "/api/owner/billing/register")[0], 400)   # not https here
+
+    def test_the_owner_can_add_a_company_for_a_pilot(self):
+        body = {**SignupTest.SIGNUP, "company_name": "Pilot Fuels", "code": "pilot-fuels", "username": "pilot",
+                "trial_days": 60, "free": True}
+        status, res, _ = self.admin.req("POST", "/api/owner/companies", body)
+        self.assertEqual((status, res["company"]["subscription"]["status"], res["company"]["trial_ends"]),
+                         (201, "free", "2026-12-14"))
+        c = Client(self.base)
+        self.assertEqual(c.req("POST", "/api/login", {"company": "pilot-fuels", "username": "pilot",
+                                                     "password": SignupTest.SIGNUP["password"]})[0], 200)
+        self.assertEqual(self.admin.req("POST", "/api/owner/companies", body)[0], 409)

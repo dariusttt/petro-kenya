@@ -617,6 +617,7 @@ function openAccount() {
   if (isAdmin) {
     const code = COMPANY_INFO && COMPANY_INFO.code;
     $('coCodeNote').hidden = !code;
+    $('ownerLink').hidden = !USER.owner;
     if (code) $('coCodeNote').innerHTML = `🔑 Company code: <b translate="no">${esc(code)}</b> — everyone types it when signing in on a new phone.`;
     $('coName').value = COMPANY;
     $('coSum').textContent = COMPANY || 'Not set — PetroKenya shows at the top';
