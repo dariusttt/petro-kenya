@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>Owner dashboard — PetroKenya</title>
+<meta name="theme-color" content="#080c08">
+<meta name="robots" content="noindex">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css?v=36">
+<link rel="stylesheet" href="css/site.css?v=36">
+</head>
+<body class="site">
+
+<header class="site-top">
+  <a class="logo" href="/owner.html" style="text-decoration:none">
+    <div class="logo-mark">⛽</div>
+    <div class="logo-text"><h1 translate="no">Petro<span>Kenya</span></h1><small>OWNER DASHBOARD</small></div>
+  </a>
+  <a class="btn btn-o btn-sm" href="/">← App</a>
+</header>
+
+<main class="site-main owner">
+  <div class="warn-note" id="ownGate" hidden></div>
+
+  <div id="ownApp" hidden>
+    <!-- Totals -->
+    <div class="tiles" id="ownTiles"></div>
+
+    <!-- M-Pesa payments that didn't name a company -->
+    <section id="ownUnmatchedSec" hidden>
+      <h3 class="site-h">💸 Payments to match</h3>
+      <div class="m-sub" style="margin:-8px 0 10px">These came to your paybill without a company code as the account number.
+        Give each to the company that paid.</div>
+      <div id="ownUnmatched"></div>
+    </section>
+
+    <!-- Companies -->
+    <section>
+      <div class="own-bar">
+        <h3 class="site-h" style="margin:0">🏢 Companies</h3>
+        <button class="btn btn-g btn-sm" onclick="openAdd()">＋ Add company</button>
+      </div>
+      <div class="chips" id="ownChips"></div>
+      <input id="ownSearch" placeholder="Search name, code, phone or email" oninput="renderList()" aria-label="Search companies">
+      <div id="ownList" class="own-list"></div>
+    </section>
+
+    <!-- Payments -->
+    <section>
+      <h3 class="site-h">💳 Recent payments</h3>
+      <div id="ownPays"></div>
+    </section>
+
+    <!-- The plan -->
+    <section>
+      <h3 class="site-h">⚙️ Price &amp; billing</h3>
+      <form class="own-form" onsubmit="savePlan(event)">
+        <div class="own-grid">
+          <div class="ig"><label for="plPrice">Price per branch / month (KES)</label><input id="plPrice" type="number" min="0" step="50"></div>
+          <div class="ig"><label for="plTrial">Free trial (days)</label><input id="plTrial" type="number" min="0" max="365"></div>
+          <div class="ig"><label for="plGrace">Grace days after it ends</label><input id="plGrace" type="number" min="0" max="90"></div>
+          <div class="ig"><label for="plAnnual">A year costs (months)</label><input id="plAnnual" type="number" min="1" max="12"></div>
+          <div class="ig"><label for="plCode">Your paybill / till number</label><input id="plCode" inputmode="numeric" maxlength="7"></div>
+          <div class="ig"><label for="plType">Type</label>
+            <select id="plType"><option value="paybill">Paybill (account = company code)</option><option value="till">Till (Buy Goods)</option></select></div>
+          <div class="ig"><label for="plEmails">Your email (new sign-ups, payments)</label><input id="plEmails" type="email" multiple></div>
+          <div class="ig"><label for="plPhone">Sales phone (website, paused companies)</label><input id="plPhone" type="tel"></div>
+        </div>
+        <label class="agree"><input type="checkbox" id="plOpen"> Anyone can sign up on the website (<a href="/welcome.html" target="_blank">/welcome</a>)</label>
+        <button class="btn btn-g btn-sm" type="submit">💾 Save</button>
+      </form>
+      <div class="info-note" id="billState" style="margin-top:14px"></div>
+      <button class="btn btn-b btn-sm" id="billBtn" onclick="registerBilling()">🔗 Connect the paybill to M-Pesa</button>
+    </section>
+  </div>
+</main>
+
+<!-- One company -->
+<div class="overlay" id="coOverlay" onclick="if(event.target===this)closeCo()">
+  <div class="modal own-modal" role="dialog" aria-modal="true">
+    <button class="own-x" onclick="closeCo()" aria-label="Close">✕</button>
+    <div id="coHead"></div>
+    <div id="coBody"></div>
+  </div>
+</div>
+
+<!-- Add a company (pilots, or set up for a customer) -->
+<div class="overlay" id="addOverlay" onclick="if(event.target===this)closeAdd()">
+  <form class="modal own-modal" onsubmit="addCompany(event)" autocomplete="off">
+    <button class="own-x" type="button" onclick="closeAdd()" aria-label="Close">✕</button>
+    <div class="m-title">＋ Add a company</div>
+    <div class="m-sub">For a pilot station, or to set a customer up yourself. Give them the company code, username and password.</div>
+    <div class="own-grid">
+      <div class="ig"><label for="adName">Company name</label><input id="adName" required maxlength="80" oninput="adSuggest()"></div>
+      <div class="ig"><label for="adCode">Company code</label><input id="adCode" required maxlength="20" autocapitalize="none" oninput="adCodeTyped=true;this.value=this.value.toLowerCase()"></div>
+      <div class="ig"><label for="adBranch">First branch</label><input id="adBranch" required maxlength="60"></div>
+      <div class="ig"><label for="adPerson">Admin's name</label><input id="adPerson" required maxlength="60"></div>
+      <div class="ig"><label for="adPhone">Phone</label><input id="adPhone" type="tel" required></div>
+      <div class="ig"><label for="adEmail">Email</label><input id="adEmail" type="email" required></div>
+      <div class="ig"><label for="adUser">Username</label><input id="adUser" required maxlength="32" autocapitalize="none"></div>
+      <div class="ig"><label for="adPass">Password</label><input id="adPass" type="text" required minlength="8"></div>
+      <div class="ig"><label for="adTrial">Free trial (days)</label><input id="adTrial" type="number" min="0" max="365"></div>
+    </div>
+    <label class="agree"><input type="checkbox" id="adFree"> Free — never pays (e.g. a pilot or partner)</label>
+    <div class="login-error" id="adError"></div>
+    <button class="btn btn-g" type="submit" style="width:100%">＋ Add company</button>
+  </form>
+</div>
+
+<div class="own-toast" id="ownToast" hidden></div>
+<script src="js/owner.js?v=36"></script>
+</body>
+</html>

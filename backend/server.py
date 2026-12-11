@@ -62,7 +62,10 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     Once a company's subscription has lapsed past its grace days, saving is refused with 402.
     GET    /api/subscription/receipts/<id>.pdf   (admin)
     POST   /api/billing/c2b/<secret>/confirm|validate   (Safaricom reports subscription payments; no sign-in)
-    POST   /api/owner/billing/register   (owner: connect the subscription paybill to Safaricom)
+    Owner (the home company's admins): GET /api/owner/overview   PUT /api/owner/plan
+    POST   /api/owner/billing/register (connect the subscription paybill to Safaricom)
+    POST   /api/owner/companies   GET|PUT /api/owner/companies/<id>   POST /api/owner/companies/<id>/payments
+    POST   /api/owner/payments/<id>/assign {company_id}   GET /api/owner/payments/<id>/receipt.pdf
     PK_OWNERS             usernames of the home company's admins who run the service (default: all its admins)
     GET    /api/branding?company=   (no sign-in: the company name; found: false for an unknown code)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
@@ -1850,7 +1853,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._use(self._tenant_for_code(body.get("company")))
                 token, user = self.auth.login(body.get("username"), body.get("password"), self._client_ip())
                 self._note_active()
-                return self._json(HTTPStatus.OK, {"user": user, "company": self._company_public()},
+                return self._json(HTTPStatus.OK, {"user": {**user, "owner": self._is_owner(user)},
+                                                  "company": self._company_public()},
                                   {"Set-Cookie": self._session_cookie(token)})
 
             # Safaricom reports each payment here; the secret in the address is the only proof it's them
@@ -1954,6 +1958,165 @@ class Handler(BaseHTTPRequestHandler):
         if not self._is_owner(user):
             raise ApiError(HTTPStatus.FORBIDDEN, "Only the PetroKenya owner can do that")
 
+    def _owner_company(self, cid):
+        company = self.registry.get(cid)
+        if not company:
+            raise ApiError(HTTPStatus.NOT_FOUND, "Company not found")
+        return company
+
+    def _company_summary(self, company, day, plan):
+        tenant = self.tenants.get(company)
+        branches = tenant.store.stations()
+        last = tenant.store.list(limit=1)
+        sub = self.registry.subscription(company, len(branches), day, plan)
+        return {**company, "subscription": sub, "branches": branches, "users": tenant.auth.count(),
+                "last_day_saved": last[0]["report_date"] if last else None,
+                "display_name": tenant.settings.all()["company_name"] or company["name"]}
+
+    def _owner_route(self, m, path, user):
+        """The owner dashboard (/owner): every company, payments and the plan."""
+        day, plan = today(), self.registry.plan()
+        if path == "/api/owner/overview" and m == "GET":
+            rows = [self._company_summary(c, day, plan) for c in self.registry.all()]
+            paid = {}
+            for p in self.registry.payments():
+                paid[p["company_id"]] = paid.get(p["company_id"], 0) + p["amount"]
+            for r in rows:
+                r["total_paid"] = round(paid.get(r["id"], 0), 2)
+            month = day[:7]
+            recent = self.registry.payments(limit=50)
+            names = {r["id"]: r["display_name"] for r in rows}
+            for p in recent:
+                p["company_name"] = names.get(p["company_id"], "?")
+            customers = [r for r in rows if not r["home"]]
+            count = lambda *st: sum(1 for r in customers if r["subscription"]["status"] in st)
+            totals = {
+                "customers": len(customers), "trial": count("trial"), "active": count("active"),
+                "overdue": count("overdue"), "locked": count("locked"), "suspended": count("suspended"),
+                "free": count("free"), "branches": sum(len(r["branches"]) for r in customers),
+                "monthly_income": sum(r["subscription"]["monthly"] for r in customers if r["subscription"]["status"] == "active"),
+                "trial_monthly": sum(r["subscription"]["monthly"] for r in customers if r["subscription"]["status"] == "trial"),
+                "received_this_month": round(sum(p["amount"] for p in self.registry.payments(limit=100000)
+                                                 if (p["paid_at"] or "").startswith(month)), 2),
+                "received_total": round(sum(paid.values()), 2)}
+            return self._json(HTTPStatus.OK, {
+                "today": day, "plan": plan, "totals": totals, "companies": rows,
+                "unmatched": self.registry.payments(unmatched=True), "payments": recent,
+                "billing": {"registered": self.registry.kv_get("billing_registered"),
+                            "mpesa_configured": self.mpesa.configured, "mpesa_env": self.mpesa.env}})
+        if path == "/api/owner/plan" and m == "PUT":
+            return self._json(HTTPStatus.OK, {"plan": self.registry.set_plan(self._body())})
+        if path == "/api/owner/billing/register" and m == "POST":
+            return self._json(HTTPStatus.OK, {"registered": register_billing(self.registry, self.mpesa, self._public_url())})
+        if path == "/api/owner/companies" and m == "POST":
+            body = self._body()
+            trial = body.get("trial_days", plan["trial_days"])
+            try:
+                trial = int(trial)
+            except (TypeError, ValueError):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Check the trial days")
+            if not 0 <= trial <= 365:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Check the trial days")
+            company, _ = self._create_company(body, trial, by=user["username"])
+            if body.get("free"):
+                company = self.registry.update(company["id"], free=1)
+            return self._json(HTTPStatus.CREATED, {"company": self._company_summary(company, day, plan)})
+        mm = re.fullmatch(r"/api/owner/companies/(\d+)(/payments)?", path)
+        if mm:
+            company = self._owner_company(int(mm.group(1)))
+            if not mm.group(2) and m == "GET":
+                tenant = self.tenants.get(company)
+                return self._json(HTTPStatus.OK, {
+                    "company": self._company_summary(company, day, plan),
+                    "admins": [{k: u[k] for k in ("display_name", "username", "email", "phone")}
+                               for u in tenant.auth.list() if u["role"] == "admin"],
+                    "payments": self.registry.payments(company["id"])})
+            if not mm.group(2) and m == "PUT":
+                if company["home"]:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "The home company is yours — it's always free")
+                return self._json(HTTPStatus.OK, {"company": self._company_summary(
+                    self._owner_update_company(company, self._body(), user), day, plan)})
+            if mm.group(2) and m == "POST":
+                if company["home"]:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "The home company doesn't pay")
+                body = self._body()
+                amount = num(body.get("amount"))
+                method = body.get("method") if body.get("method") in ("mpesa", "cash", "bank", "other") else "other"
+                if amount <= 0 or amount > 10_000_000:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Enter the amount paid")
+                ref = " ".join(str(body.get("reference") or "").split())[:60] or None
+                trans_id = ref.upper() if method == "mpesa" and ref else None
+                branches = len(self.tenants.get(company).store.stations())
+                pay = self.registry.apply_payment(company, amount, branches, day, method, user["username"],
+                                                  trans_id=trans_id, reference=ref)
+                if not pay:
+                    raise ApiError(HTTPStatus.CONFLICT, "That M-Pesa code has already been recorded")
+                self._payment_emails(company, pay)
+                return self._json(HTTPStatus.CREATED, {"payment": pay})
+        mm = re.fullmatch(r"/api/owner/payments/(\d+)/assign", path)
+        if mm and m == "POST":
+            company = self._owner_company(int(num(self._body().get("company_id"))))
+            if company["home"]:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Choose a customer company")
+            pay = self.registry.payment(int(mm.group(1)))
+            if not pay:
+                raise ApiError(HTTPStatus.NOT_FOUND, "Payment not found")
+            branches = len(self.tenants.get(company).store.stations())
+            pay = self.registry.apply_payment(company, pay["amount"], branches, day, "mpesa", user["username"],
+                                              payment_id=pay["id"])
+            self._payment_emails(company, pay)
+            return self._json(HTTPStatus.OK, {"payment": pay})
+        mm = re.fullmatch(r"/api/owner/payments/(\d+)/receipt\.pdf", path)
+        if mm and m == "GET":
+            pay = self.registry.payment(int(mm.group(1)))
+            if not pay or not pay["company_id"]:
+                raise ApiError(HTTPStatus.NOT_FOUND, "Receipt not found")
+            company = self.registry.get(pay["company_id"])
+            data = receipt_pdf(pay, company, self.tenants.get(company).settings.all()["company_name"])
+            return self._send(HTTPStatus.OK, data, "application/pdf", {
+                "Content-Disposition": 'attachment; filename="petrokenya-receipt-%d.pdf"' % pay["id"]})
+        raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
+
+    def _owner_update_company(self, company, body, user):
+        """The owner's changes to a customer: trial and paid-until dates, its own price, free,
+        paused, contact details and notes."""
+        changes = {}
+        for key in ("trial_ends", "paid_until"):
+            if key in body:
+                val = str(body[key] or "").strip()
+                if val and not DATE_RE.match(val):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Dates are YYYY-MM-DD")
+                changes[key] = val or None
+        if "extend_trial_days" in body:
+            days = int(num(body["extend_trial_days"]))
+            if not 1 <= days <= 365:
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Extend the trial by 1 to 365 days")
+            start = max(company["trial_ends"] or "", today())
+            changes["trial_ends"] = companies.add_days(start, days)
+        if "price_per_branch" in body:
+            val = body["price_per_branch"]
+            if val in (None, ""):
+                changes["price_per_branch"] = None
+            else:
+                price = num(val)
+                if not 0 <= price <= 1_000_000:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Check the price")
+                changes["price_per_branch"] = round(price, 2)
+        if "free" in body:
+            changes["free"] = 1 if body["free"] else 0
+        if "suspended" in body:
+            changes["suspended_at"] = now_iso() if body["suspended"] else None
+            changes["suspended_reason"] = (" ".join(str(body.get("suspended_reason") or "").split())[:200] or None) \
+                if body["suspended"] else None
+        for key, limit in (("notes", 1000), ("contact_name", 60)):
+            if key in body:
+                changes[key] = str(body[key] or "").strip()[:limit] or None
+        if "phone" in body:
+            changes["phone"] = clean_phone(body["phone"])
+        if "email" in body:
+            changes["email"] = clean_email(body["email"])
+        return self.registry.update(company["id"], **changes)
+
     def _billing_received(self, payload):
         """A subscription payment reported by Safaricom: matched to a company by its account number
         (the company code), it adds paid time at once; otherwise it waits for the owner to assign it."""
@@ -2011,7 +2174,7 @@ class Handler(BaseHTTPRequestHandler):
                              " " + pay["trans_id"] if pay["trans_id"] else "", until, pay["days_added"]))
 
     def _signup(self, body):
-        """A new company: its name and code, first branch and admin account, on a free trial."""
+        """A new company signing up on the website, on a free trial, signed straight in."""
         plan = self.registry.plan()
         if not plan["signups_open"]:
             raise ApiError(HTTPStatus.FORBIDDEN, "Sign-ups are closed for now" +
@@ -2022,7 +2185,26 @@ class Handler(BaseHTTPRequestHandler):
         since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
         if self.registry.signups_from(ip, since) >= SIGNUPS_PER_IP_PER_DAY:
             raise ApiError(HTTPStatus.TOO_MANY_REQUESTS, "Too many sign-ups from this connection today — try tomorrow")
-        # Check everything before anything is made, so a mistake never leaves half a company
+        company, tenant = self._create_company(body, plan["trial_days"], ip)
+        self._use(tenant)
+        try:
+            token, user = self.auth.login(str(body.get("username") or "").strip(), body.get("password"), ip)
+        except ApiError:
+            self.tenants.discard(company)
+            raise
+        self._note_active()
+        self._owner_email("PetroKenya: new sign-up — %s" % company["name"],
+                          "%s signed up for a free trial.\n\nCompany: %s (code %s)\nContact: %s, %s, %s\n"
+                          "Trial ends: %s\n" % (company["name"], company["name"], company["code"],
+                                                 company["contact_name"], company["phone"], company["email"],
+                                                 company["trial_ends"]))
+        return self._json(HTTPStatus.CREATED, {"user": user, "company": self._company_public(),
+                                               "subscription": self._subscription()},
+                          {"Set-Cookie": self._session_cookie(token)})
+
+    def _create_company(self, body, trial_days, ip=None, by=None):
+        """A new company with its first branch and admin account. Everything is checked before
+        anything is made, so a mistake never leaves half a company."""
         name = " ".join(str(body.get("company_name") or "").split())
         code = companies.clean_code(body.get("code") or companies.make_code(name))
         if self.registry.by_code(code):
@@ -2041,26 +2223,17 @@ class Handler(BaseHTTPRequestHandler):
         if not USERNAME_RE.match(username):
             raise ApiError(HTTPStatus.BAD_REQUEST, "Username must be 3-32 letters, numbers, dots, dashes or underscores")
         check_new_password(body.get("password"), username)
-        company = self.registry.create(code, name, username, trial_ends=companies.add_days(today(), plan["trial_days"]),
+        company = self.registry.create(code, name, by or username, trial_ends=companies.add_days(today(), int(trial_days)),
                                        contact_name=full_name, phone=phone, email=email, ip=ip)
         try:
             tenant = self.tenants.get(company)
             tenant.settings.update({"company_name": company["name"], "alert_emails": email, "backup_emails": email})
-            tenant.store.add_station(branch, username)
+            tenant.store.add_station(branch, by or username)
             tenant.auth.create(username, body.get("password"), "admin", None, full_name, email, phone)
-            self._use(tenant)
-            token, user = self.auth.login(username, body.get("password"), ip)
         except Exception:
             self.tenants.discard(company)
             raise
-        self._note_active()
-        sub = self._subscription()
-        self._owner_email("PetroKenya: new sign-up — %s" % company["name"],
-                             "%s signed up for a free trial.\n\nCompany: %s (code %s)\nBranch: %s\nContact: %s, %s, %s\n"
-                             "Trial ends: %s\n" % (company["name"], company["name"], code, branch, full_name, phone,
-                                                    email, company["trial_ends"]))
-        return self._json(HTTPStatus.CREATED, {"user": user, "company": self._company_public(), "subscription": sub},
-                          {"Set-Cookie": self._session_cookie(token)})
+        return self.registry.get(company["id"]), tenant
 
     def _send_reset_code(self, username):
         """Send a reset code to the account's own email, else its phone by SMS, else to the admins
@@ -2088,7 +2261,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, m, path, q, user):
         if path == "/api/me" and m == "GET":
-            return self._json(HTTPStatus.OK, {"user": user, "company": self._company_public()})
+            return self._json(HTTPStatus.OK, {"user": {**user, "owner": self._is_owner(user)},
+                                              "company": self._company_public()})
         if path == "/api/me/password" and m == "POST":
             body = self._body()
             row = self.auth.find(user["username"])
@@ -2116,9 +2290,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(HTTPStatus.OK, data, "application/pdf", {
                 "Content-Disposition": 'attachment; filename="petrokenya-receipt-%d.pdf"' % pay["id"]})
         # ── The owner: running the service ──
-        if path == "/api/owner/billing/register" and m == "POST":
+        if path.startswith("/api/owner/"):
             self._require_owner(user)
-            return self._json(HTTPStatus.OK, {"registered": register_billing(self.registry, self.mpesa, self._public_url())})
+            return self._owner_route(m, path, user)
         if path == "/api/me/logout-all" and m == "POST":
             ended = self.auth.logout_everywhere(user["id"], keep_token=self._session()[1])
             return self._json(HTTPStatus.OK, {"signed_out": ended})

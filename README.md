@@ -248,6 +248,31 @@ another's records, users or settings.
   `PK_OWNERS`). The list of companies and payments (`platform.sqlite3`) goes into the home
   company's nightly backup.
 
+### The owner dashboard (`/owner`)
+
+Signed in to the home company as an admin, open 👤 Account → 🏢 Company → **Owner dashboard**
+(or go to `/owner`). It shows:
+- **Totals:** customers and branches, monthly income from paying companies, companies on
+  trial (and what they'd pay), those needing attention (overdue, read-only, paused), and
+  money received this month and in all.
+- **Payments to match:** M-Pesa payments that didn't name a company code, each with a
+  company to give it to.
+- **Every company:** status, trial end or paid-until date, branches, users, monthly
+  amount, total paid, when it was last used and its last saved day, contact phone and
+  email. Filter by status or search.
+- **Manage a company:**
+  - record a cash, bank or M-Pesa payment by hand
+  - extend the trial (+7, +14, +30 days) or set the paid-until date
+  - give it its own price, or make it free
+  - pause it (read-only, with a reason they see) and resume it
+  - keep notes, see its payments and download receipts
+- **Add a company:** for a pilot station or a customer you set up yourself, with its own
+  trial length, or free.
+- **Price & billing:** the price per branch, trial and grace days, the yearly discount, your
+  paybill (or till), your email for sign-up and payment notices, the sales phone shown on
+  the website, whether anyone can sign up, and **Connect the paybill to M-Pesa** (uses the
+  server's Daraja keys; Safaricom must have approved the paybill for Go Live).
+
 ## Accounts & permissions
 
 | Role | Can do |
