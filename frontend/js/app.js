@@ -3378,7 +3378,17 @@ function renderSubSection() {
     <div class="sub-pay">💚 How to pay${steps}</div>
     <div class="m-sub" style="margin:0">Payments add time from the end of what's already paid (or the trial), so paying early
       loses nothing. The amount goes up with each branch you add.</div>
-    <div id="subPays"></div>`;
+    <div id="subPays">${subPaymentsHtml(s.payments || [])}</div>`;
+}
+function subPaymentsHtml(pays) {
+  if (!pays.length) return '';
+  const how = { mpesa: 'M-Pesa', cash: 'Cash', bank: 'Bank', other: 'Other' };
+  return `<div class="acct-sub-h">Payments</div>` + pays.map(p => `
+    <div class="sub-payrow">
+      <div><b>${fmtKes(p.amount)}</b> <small>${how[p.method] || esc(p.method)}${p.trans_id ? ' · ' + esc(p.trans_id) : ''}</small>
+        <div class="m-sub" style="margin:2px 0 0">${fmtDay(String(p.paid_at || '').slice(0, 10))} · +${dayCount(p.days_added || 0)} · paid until ${fmtDay(p.paid_until_after)}</div></div>
+      <a class="btn btn-o btn-xs" href="/api/subscription/receipts/${p.id}.pdf" download>🧾 Receipt</a>
+    </div>`).join('');
 }
 
 // ── The company's name at the top (set by the admin under Account → Company) ──

@@ -229,6 +229,24 @@ another's records, users or settings.
   days (7), then becomes **read-only**. Everyone can still sign in, see and download
   records and backups, but not save, until it's paid. A company the owner pauses is
   read-only too. The home company is free and never limited.
+- **Getting paid by M-Pesa:** customers pay your paybill with their **company code as the
+  account number**. Once the paybill is connected (owner dashboard → Billing), Safaricom
+  reports each payment and the app adds the paid time straight away:
+  - a month's price buys 30 days and a year's price buys 365, in proportion for other
+    amounts. Time is added from the end of the trial or paid time (or from today if it
+    lapsed more than the grace days ago), so paying early loses nothing.
+  - a payment with an account number that isn't a company code waits on the owner
+    dashboard to be given to the right company. A full phone number that matches a
+    company's contact number is matched automatically (Safaricom usually hides it).
+  - the company's admins get a thank-you email, and the owner an email for every payment.
+  - admins download a **PDF receipt** for each payment under Account → Subscription.
+    It is a receipt, not a KRA tax invoice.
+- **Reminders:** admins are emailed 7, 3 and 1 days before the trial or paid time ends, the
+  day after it ends and when it becomes read-only (the last three also by SMS when SMS is
+  set up). Each is sent once.
+- **Who runs the service:** the admins of the home company (or only the usernames in
+  `PK_OWNERS`). The list of companies and payments (`platform.sqlite3`) goes into the home
+  company's nightly backup.
 
 ## Accounts & permissions
 

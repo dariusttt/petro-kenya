@@ -1754,3 +1754,102 @@ class SignupTest(ServerCase):
         # The home company is never limited
         self.assertEqual(self.admin.req("GET", "/api/subscription")[1]["subscription"]["status"], "free")
         self.assertEqual(self.admin.req("POST", "/api/records", SAMPLE)[0], 201)
+
+
+class BillingTest(ServerCase):
+    """Subscription payments to the service's paybill add paid time, with receipts and reminders."""
+
+    def setUp(self):
+        super().setUp()
+        h = self.httpd.RequestHandlerClass
+        for c in h.registry.all():
+            if not c["home"]:
+                h.tenants.discard(c)
+        h.registry.conn.execute("DELETE FROM billing_payments")
+        h.registry.conn.execute("DELETE FROM kv WHERE key LIKE 'reminder:%'")
+        h.registry.conn.commit()
+        h.registry.set_plan({"signups_open": True, "price_per_branch": 3000, "trial_days": 30, "grace_days": 7,
+                             "annual_months": 10, "billing_shortcode": "400200", "billing_type": "paybill",
+                             "owner_emails": "owner@petrokenya.example", "sales_phone": ""})
+        self.real = (h.mailer, h.sms)
+        h.mailer, h.sms = FakeMailer(), FakeSms()
+        self.c = Client(self.base)
+        self.c.req("POST", "/api/signup", {**SignupTest.SIGNUP})               # trial ends 2026-11-14
+        self.company = h.registry.by_code("baraka-petroleum")
+
+    def tearDown(self):
+        h = self.httpd.RequestHandlerClass
+        h.mailer, h.sms = self.real
+
+    def pay(self, trans_id, amount, ref="baraka-petroleum", phone="2547 ***** 678", secret=None):
+        h = self.httpd.RequestHandlerClass
+        body = {"TransactionType": "Pay Bill", "TransID": trans_id, "TransTime": "20261015101500",
+                "TransAmount": str(amount), "BusinessShortCode": "400200", "BillRefNumber": ref, "MSISDN": phone,
+                "FirstName": "GRACE", "LastName": "BARAKA"}
+        return Client(self.base).req("POST", "/api/billing/c2b/%s/confirm" % (secret or server.billing_secret(h.registry)), body)
+
+    def test_a_payment_adds_time_from_the_end_of_the_trial(self):
+        h = self.httpd.RequestHandlerClass
+        self.assertEqual(self.pay("QA1", 3000, secret="y" * 32)[0], 404)
+        self.assertEqual(self.pay("QA1", 3000)[1]["ResultCode"], 0)
+        self.assertEqual(self.pay("QA1", 3000)[1]["ResultCode"], 0)                  # repeat: counted once
+        sub = self.c.req("GET", "/api/subscription")[1]["subscription"]
+        self.assertEqual((sub["paid_until"], sub["ends"], sub["status"]), ("2026-12-14", "2026-12-14", "active"))
+        self.assertEqual([(p["trans_id"], p["amount"], p["days_added"]) for p in sub["payments"]], [("QA1", 3000, 30)])
+        # Told: the company and the owner
+        subjects = [m[1] for m in h.mailer.sent]
+        self.assertIn("PetroKenya: payment received — thank you", subjects)
+        self.assertIn("PetroKenya: Baraka Petroleum Ltd paid KES 3,000", subjects)
+        # A year's price buys a year; the account number can be typed in capitals with spaces
+        self.pay("QA2", 30000, ref=" BARAKA-PETROLEUM ")
+        self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], "2027-12-14")
+        # The receipt
+        pid = sub["payments"][0]["id"]
+        r = self.c.opener.open(self.base + "/api/subscription/receipts/%d.pdf" % pid)
+        self.assertTrue(r.read().startswith(b"%PDF"))
+        self.assertEqual(self.admin.req("GET", "/api/subscription/receipts/%d.pdf" % pid)[0], 404)  # not the home's
+
+    def test_a_lapsed_company_pays_and_opens_again(self):
+        h = self.httpd.RequestHandlerClass
+        h.registry.update(self.company["id"], trial_ends="2026-09-01")               # long past the grace days
+        self.assertEqual(self.c.req("POST", "/api/stations", {"name": "Iten Road"})[0], 402)
+        self.pay("QB1", 1500)                                                        # half a month
+        self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], "2026-10-29")   # from today
+        self.assertEqual(self.c.req("POST", "/api/stations", {"name": "Iten Road"})[0], 201)
+
+    def test_unmatched_payments_wait_for_the_owner(self):
+        h = self.httpd.RequestHandlerClass
+        self.pay("QC1", 3000, ref="wrong-code")
+        self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], None)
+        waiting = h.registry.payments(unmatched=True)
+        self.assertEqual([(p["trans_id"], p["bill_ref"]) for p in waiting], [("QC1", "wrong-code")])
+        self.assertEqual(h.mailer.sent[-1][1], "PetroKenya: payment to match — KES 3,000")
+        # A full phone number that is the company's contact number matches (Safaricom often hides it)
+        self.pay("QC2", 3000, ref="", phone="254712345678")
+        self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], "2026-12-14")
+        # The owner assigns the first one
+        pay = h.registry.apply_payment(h.registry.by_code("baraka-petroleum"), 3000, 1, server.today(), "mpesa",
+                                       "boss", payment_id=waiting[0]["id"])
+        self.assertEqual(pay["paid_until_after"], "2027-01-13")
+        self.assertEqual(h.registry.payments(unmatched=True), [])
+
+    def test_reminders_go_once_before_and_after_the_end(self):
+        h = self.httpd.RequestHandlerClass
+        send = lambda day: server.send_reminders(h.tenants, h.mailer, h.sms, day)
+        self.assertEqual(send("2026-11-01"), [])
+        self.assertEqual(send("2026-11-07"), [("baraka-petroleum", "before-7")])
+        self.assertEqual(send("2026-11-07"), [])                                    # once
+        self.assertEqual(h.mailer.sent[-1][0], ["grace@baraka.example"])
+        self.assertIn("paybill 400200, account number baraka-petroleum", h.mailer.sent[-1][2])
+        self.assertEqual(send("2026-11-13"), [("baraka-petroleum", "before-1")])
+        self.assertEqual(send("2026-11-15"), [("baraka-petroleum", "ended")])
+        self.assertEqual(send("2026-11-22"), [("baraka-petroleum", "locked")])
+        self.assertIn("read-only", h.mailer.sent[-1][2])
+        self.assertTrue(h.sms.sent)                                                  # the last ones by SMS too
+
+    def test_the_home_backup_holds_the_list_of_companies(self):
+        h = self.httpd.RequestHandlerClass
+        made = h.backups.create()
+        import zipfile
+        with zipfile.ZipFile(os.path.join(h.backups.folder, made["name"])) as z:
+            self.assertIn("platform.sqlite3", z.namelist())

@@ -113,6 +113,27 @@ class Companies:
                 last_active_at   TEXT
             );
             CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            -- Subscription payments: M-Pesa (reported by Safaricom) or recorded by the owner.
+            -- company_id is NULL for an M-Pesa payment that couldn't be matched to a company yet.
+            CREATE TABLE IF NOT EXISTS billing_payments (
+                id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                company_id       INTEGER REFERENCES companies(id),
+                trans_id         TEXT UNIQUE,       -- M-Pesa code
+                amount           REAL NOT NULL,
+                method           TEXT NOT NULL,     -- mpesa, cash, bank, other
+                reference        TEXT,
+                phone            TEXT,
+                payer_name       TEXT,
+                bill_ref         TEXT,              -- the account number typed on M-Pesa
+                paid_at          TEXT NOT NULL,
+                recorded_at      TEXT NOT NULL,
+                recorded_by      TEXT NOT NULL,
+                branches         INTEGER,
+                days_added       INTEGER,
+                paid_until_after TEXT,
+                raw              TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_billing_company ON billing_payments (company_id);
         """)
         self.conn.commit()
         os.makedirs(data_root, exist_ok=True)
@@ -265,6 +286,108 @@ class Companies:
             out.update(grace_until=grace_until, days_left=-days_between(ends, today),
                        status="overdue" if today <= grace_until else "locked", read_only=today > grace_until)
         return out
+
+    # ── Payments ──
+    def days_for(self, company, amount, branches, plan=None):
+        """How many days a payment buys: a month's price buys 30 days; a year's price (10 months by
+        default) or more buys 365 days per year's price."""
+        plan = plan or self.plan()
+        monthly = self.price(company, plan) * max(1, int(branches or 0))
+        if monthly <= 0 or amount <= 0:
+            return 0
+        annual = monthly * plan["annual_months"]
+        if amount >= annual:
+            return int(round(amount / annual * 365))
+        return int(round(amount / monthly * MONTH_DAYS))
+
+    def apply_payment(self, company, amount, branches, today, method, by, trans_id=None, reference=None,
+                      phone=None, payer_name=None, bill_ref=None, paid_at=None, raw=None, payment_id=None):
+        """Add a payment's days to a company: from the end of its trial or paid time when that hasn't
+        lapsed (or is still in its grace days), otherwise from today. Returns the payment, or None
+        for an M-Pesa code already counted. payment_id assigns an unmatched M-Pesa payment."""
+        plan = self.plan()
+        amount = round(float(amount), 2)
+        days = self.days_for(company, amount, branches, plan)
+        ends = max(company["trial_ends"] or "", company["paid_until"] or "")
+        if ends and add_days(ends, plan["grace_days"]) >= today:
+            base = ends
+        else:
+            base = add_days(today, -1)
+        new_until = add_days(base, days) if days else company["paid_until"]
+        with self.lock:
+            if payment_id:
+                cur = self.conn.execute(
+                    "UPDATE billing_payments SET company_id = ?, branches = ?, days_added = ?, paid_until_after = ?,"
+                    " recorded_by = ? WHERE id = ? AND company_id IS NULL",
+                    (company["id"], branches, days, new_until, by, payment_id))
+                if not cur.rowcount:
+                    raise Error(HTTPStatus.CONFLICT, "That payment has already been given to a company")
+                pid = payment_id
+            else:
+                try:
+                    cur = self.conn.execute(
+                        "INSERT INTO billing_payments (company_id, trans_id, amount, method, reference, phone, payer_name,"
+                        " bill_ref, paid_at, recorded_at, recorded_by, branches, days_added, paid_until_after, raw)"
+                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (company["id"], trans_id, amount, method, reference, phone, payer_name, bill_ref,
+                         paid_at or now_iso(), now_iso(), by, branches, days, new_until, raw))
+                except sqlite3.IntegrityError:
+                    return None
+                pid = cur.lastrowid
+            if days:
+                self.conn.execute("UPDATE companies SET paid_until = ? WHERE id = ?", (new_until, company["id"]))
+            self.conn.commit()
+        return self.payment(pid)
+
+    def record_unmatched(self, amount, trans_id, phone, payer_name, bill_ref, paid_at, raw):
+        """An M-Pesa payment whose account number isn't a company code: kept for the owner to assign."""
+        try:
+            with self.lock:
+                cur = self.conn.execute(
+                    "INSERT INTO billing_payments (trans_id, amount, method, phone, payer_name, bill_ref, paid_at,"
+                    " recorded_at, recorded_by, raw) VALUES (?, ?, 'mpesa', ?, ?, ?, ?, ?, 'safaricom', ?)",
+                    (trans_id, round(float(amount), 2), phone, payer_name, bill_ref, paid_at, now_iso(), raw))
+                self.conn.commit()
+        except sqlite3.IntegrityError:
+            return None
+        return self.payment(cur.lastrowid)
+
+    def payment(self, pid):
+        row = self._one("SELECT * FROM billing_payments WHERE id = ?", (pid,))
+        if row:
+            row.pop("raw", None)
+        return row
+
+    def payments(self, company_id=None, unmatched=False, limit=500):
+        with self.lock:
+            if unmatched:
+                rows = self.conn.execute("SELECT * FROM billing_payments WHERE company_id IS NULL ORDER BY paid_at DESC"
+                                         " LIMIT ?", (limit,)).fetchall()
+            elif company_id:
+                rows = self.conn.execute("SELECT * FROM billing_payments WHERE company_id = ? ORDER BY paid_at DESC"
+                                         " LIMIT ?", (company_id, limit)).fetchall()
+            else:
+                rows = self.conn.execute("SELECT * FROM billing_payments WHERE company_id IS NOT NULL"
+                                         " ORDER BY paid_at DESC LIMIT ?", (limit,)).fetchall()
+        out = [dict(r) for r in rows]
+        for r in out:
+            r.pop("raw", None)
+        return out
+
+    def match(self, bill_ref, phone):
+        """The company an M-Pesa payment is for: its account number is the company code; failing that,
+        a full phone number that is a company's contact number."""
+        ref = re.sub(r"\s", "", str(bill_ref or "")).lower()
+        found = self.by_code(ref) if ref else None
+        if found and not found["home"]:
+            return found
+        digits = re.sub(r"\D", "", str(phone or ""))
+        if len(digits) >= 9 and "*" not in str(phone):
+            tail = digits[-9:]
+            for c in self.all():
+                if not c["home"] and re.sub(r"\D", "", c["phone"] or "")[-9:] == tail:
+                    return c
+        return None
 
     # ── Small stored values ──
     def kv_get(self, key, default=None):
