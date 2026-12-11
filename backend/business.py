@@ -1167,6 +1167,8 @@ class Backups:
     """Nightly zip of the database and receipt photos: kept on the server (last 14),
     emailed to the backup addresses (database only, to stay small) and downloadable."""
 
+    extra = ()      # other databases to put in the zip: (name in the zip, connection, lock)
+
     def __init__(self, store, settings, mailer, uploads_dir, folder):
         self.store, self.settings, self.mailer = store, settings, mailer
         self.uploads_dir, self.folder = uploads_dir, folder
@@ -1230,6 +1232,9 @@ class Backups:
             part = os.path.join(self.folder, name + ".part")
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
                 z.write(db, DB_IN_ZIP)
+                for extra_name, conn, lock in self.extra:
+                    snapshot_db(conn, lock, os.path.join(tmp, extra_name))
+                    z.write(os.path.join(tmp, extra_name), extra_name)
                 photos = [f for f in os.listdir(self.uploads_dir) if UPLOAD_NAME_RE.match(f)] \
                     if os.path.isdir(self.uploads_dir) else []
                 for f in photos:

@@ -60,6 +60,10 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/plan   POST /api/signup {company_name, code, branch, full_name, phone, email, username, password}
     GET    /api/subscription   (status, days left, read-only; admins also see the price and how to pay)
     Once a company's subscription has lapsed past its grace days, saving is refused with 402.
+    GET    /api/subscription/receipts/<id>.pdf   (admin)
+    POST   /api/billing/c2b/<secret>/confirm|validate   (Safaricom reports subscription payments; no sign-in)
+    POST   /api/owner/billing/register   (owner: connect the subscription paybill to Safaricom)
+    PK_OWNERS             usernames of the home company's admins who run the service (default: all its admins)
     GET    /api/branding?company=   (no sign-in: the company name; found: false for an unknown code)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
@@ -96,6 +100,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import business
 import companies
+import pdf
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.realpath(os.path.join(BACKEND_DIR, "..", "frontend"))
@@ -1365,6 +1370,126 @@ class Tenants:
             shutil.rmtree(self.registry.folder(company), ignore_errors=True)
 
 
+# ── Subscription billing helpers ──
+def billing_secret(registry):
+    """The secret part of the address Safaricom reports subscription payments to."""
+    value = registry.kv_get("billing_callback_secret")
+    if not value:
+        value = secrets.token_hex(16)
+        registry.kv_set("billing_callback_secret", value)
+    return value
+
+
+def company_emails(tenant):
+    """Where a company's subscription emails go: its admins' addresses and its sign-up email."""
+    found = [u["email"] for u in tenant.auth.list() if u["role"] == "admin" and u["email"]]
+    found.append(tenant.company.get("email"))
+    return list(dict.fromkeys(e for e in found if e))
+
+
+def companies_date(d):
+    return business.nice_date(d) if d else "—"
+
+
+def receipt_pdf(pay, company, display_name=""):
+    """A one-page receipt for a subscription payment."""
+    doc = pdf.Document("PetroKenya receipt %d" % pay["id"])
+    doc.heading("PetroKenya — Payment receipt", 18)
+    doc.text("Receipt no. PK-%05d" % pay["id"], 11, bold=True)
+    doc.space(8)
+    try:
+        paid = datetime.fromisoformat(pay["paid_at"].replace("Z", "+00:00")).astimezone(KENYA_TZ).strftime("%d %b %Y, %H:%M")
+    except (AttributeError, ValueError):
+        paid = "—"
+    rows = [("Received from", display_name or company["name"]), ("Company code", company["code"]),
+            ("Date paid", paid), ("Amount", "KES {:,.2f}".format(pay["amount"])),
+            ("Paid by", {"mpesa": "M-Pesa", "cash": "Cash", "bank": "Bank transfer"}.get(pay["method"], "Other")),
+            ("M-Pesa code / reference", pay["trans_id"] or pay["reference"] or "—"),
+            ("For", "PetroKenya subscription, %s branch%s" % (pay["branches"] or 1, "" if (pay["branches"] or 1) == 1 else "es")),
+            ("Time added", "%s days" % (pay["days_added"] or 0)), ("Paid until", companies_date(pay["paid_until_after"]))]
+    doc.table([("Item", 26, "l"), ("Details", 60, "l")], [list(r) for r in rows])
+    doc.space(14)
+    doc.text("Thank you for using PetroKenya.", 10)
+    doc.text("This is a payment receipt, not a tax invoice.", 8, grey=True)
+    return doc.render()
+
+
+def register_billing(registry, mpesa, base_url):
+    """Tell Safaricom to report payments to the service's paybill (or till) here."""
+    plan = registry.plan()
+    if not plan["billing_shortcode"]:
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Set the paybill or till number customers pay to first")
+    if not base_url.startswith("https://"):
+        raise ApiError(HTTPStatus.BAD_REQUEST, "Safaricom only reports payments to an https:// address — "
+                                               "connect from the hosted site, not a local copy")
+    hook = "%s/api/billing/c2b/%s" % (base_url.rstrip("/"), billing_secret(registry))
+    res = mpesa._call("POST", mpesa.register_path, {
+        "ShortCode": plan["billing_shortcode"], "ResponseType": "Completed",
+        "ConfirmationURL": hook + "/confirm", "ValidationURL": hook + "/validate"})
+    if str(res.get("ResponseCode", "0")) not in ("0", "00000000"):
+        raise ApiError(HTTPStatus.BAD_GATEWAY, "Safaricom refused: %s" % (res.get("ResponseDescription") or res))
+    registry.kv_set("billing_registered", {"shortcode": plan["billing_shortcode"], "at": now_iso()})
+    return registry.kv_get("billing_registered")
+
+
+# Reminder emails before and after a company's paid time (or trial) ends
+REMINDER_DAYS = (7, 3, 1)
+
+
+def send_reminders(tenants, mailer, sms, day=None):
+    """Email each paying company's admins 7, 3 and 1 days before its trial or paid time ends, the
+    day after it ends, and when it becomes read-only. Each reminder is sent once."""
+    registry, day = tenants.registry, day or today()
+    plan, sent = registry.plan(), []
+    for company in registry.all():
+        if company["home"] or company["free"] or company["suspended_at"]:
+            continue
+        tenant = tenants.get(company)
+        sub = registry.subscription(company, len(tenant.store.stations()), day, plan)
+        left = sub["days_left"]
+        if sub["status"] in ("trial", "active") and left in REMINDER_DAYS:
+            kind = "before-%d" % left
+        elif sub["status"] == "overdue" and left == -1:
+            kind = "ended"
+        elif sub["status"] == "locked" and day == companies.add_days(sub["grace_until"], 1):
+            kind = "locked"
+        else:
+            continue
+        key = "reminder:%d:%s:%s" % (company["id"], sub["ends"], kind)
+        if registry.kv_get(key):
+            continue
+        p = sub["pay_to"]
+        how = ("M-Pesa paybill %s, account number %s" % (p["shortcode"], p["account"]) if p["type"] == "paybill"
+               else "M-Pesa till %s" % p["shortcode"]) if p["shortcode"] else \
+            ("call %s" % plan["sales_phone"] if plan["sales_phone"] else "contact PetroKenya")
+        what = "free trial" if sub["status"] == "trial" or not company["paid_until"] else "subscription"
+        amount, annual = "KES {:,}".format(sub["monthly"]), "KES {:,}".format(sub["annual"])
+        if kind.startswith("before"):
+            subject = "PetroKenya: your %s ends in %d day%s" % (what, left, "" if left == 1 else "s")
+            body = ("Your PetroKenya %s for %s ends on %s.\n\nTo keep using it without a break, pay %s for a month "
+                    "(or %s for a year) to %s.\n" % (what, company["name"], companies_date(sub["ends"]), amount, annual, how))
+        elif kind == "ended":
+            subject = "PetroKenya: your %s has ended" % what
+            body = ("Your PetroKenya %s for %s ended on %s. The app keeps working until %s; after that it becomes "
+                    "read-only until it's paid.\n\nPay %s to %s.\n"
+                    % (what, company["name"], companies_date(sub["ends"]), companies_date(sub["grace_until"]), amount, how))
+        else:
+            subject = "PetroKenya is now read-only for %s" % company["name"]
+            body = ("PetroKenya for %s is now read-only: everyone can still sign in, see and download records, but "
+                    "not save new days.\n\nPay %s to %s and it opens again as soon as the payment comes in.\n"
+                    % (company["name"], amount, how))
+        to = company_emails(tenant)
+        if to and mailer.configured:
+            mailer.send(to, subject, body)
+        short = {"before-1": "PetroKenya: your %s ends tomorrow." % what, "ended": "PetroKenya: your %s has ended." % what,
+                 "locked": "PetroKenya is now read-only."}.get(kind)
+        if short and sms.configured and company["phone"]:
+            sms.send(company["phone"], "%s Pay %s to %s." % (short, amount, how))
+        registry.kv_set(key, day)
+        sent.append((company["code"], kind))
+    return sent
+
+
 SIGNUPS_PER_IP_PER_DAY = 3
 # What still works while a company's subscription has lapsed: signing in and out, people's own
 # accounts, and making or emailing a backup (their data is always theirs to take away)
@@ -1749,6 +1874,19 @@ class Handler(BaseHTTPRequestHandler):
                         self.log_message("M-Pesa confirmation not stored: %s", getattr(e, "message", e))
                 return self._json(HTTPStatus.OK, {"ResultCode": 0, "ResultDesc": "Accepted"})
 
+            # Safaricom reports subscription payments to the service's own paybill here
+            mm = re.fullmatch(r"/api/billing/c2b/([0-9A-Za-z_-]{16,128})/(confirm|validate)", path)
+            if mm and m == "POST":
+                if not hmac.compare_digest(mm.group(1), billing_secret(self.registry)):
+                    raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
+                if mm.group(2) == "confirm":
+                    try:
+                        payload = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), MAX_BODY)) or b"{}")
+                        self._billing_received(payload)
+                    except (ValueError, TypeError, business.Error) as e:
+                        self.log_message("Subscription payment not stored: %s", getattr(e, "message", e))
+                return self._json(HTTPStatus.OK, {"ResultCode": 0, "ResultDesc": "Accepted"})
+
             if path == "/api/password/forgot" and m == "POST":
                 body = self._body()
                 self._use(self._tenant_for_code(body.get("company")))
@@ -1805,6 +1943,73 @@ class Handler(BaseHTTPRequestHandler):
             msg += "You can still view and download your records."
         raise ApiError(HTTPStatus.PAYMENT_REQUIRED, msg)
 
+    def _is_owner(self, user):
+        """Whoever runs the service: an admin of the home company (or only those named in PK_OWNERS)."""
+        if not (user and self.company["home"] and user["role"] == "admin"):
+            return False
+        named = [u.strip().lower() for u in os.environ.get("PK_OWNERS", "").split(",") if u.strip()]
+        return not named or user["username"].lower() in named
+
+    def _require_owner(self, user):
+        if not self._is_owner(user):
+            raise ApiError(HTTPStatus.FORBIDDEN, "Only the PetroKenya owner can do that")
+
+    def _billing_received(self, payload):
+        """A subscription payment reported by Safaricom: matched to a company by its account number
+        (the company code), it adds paid time at once; otherwise it waits for the owner to assign it."""
+        if not isinstance(payload, dict):
+            raise business.Error(HTTPStatus.BAD_REQUEST, "Expected a JSON object")
+        trans_id = str(payload.get("TransID") or "").strip()[:30]
+        amount = num(payload.get("TransAmount"))
+        if not trans_id or amount <= 0:
+            raise business.Error(HTTPStatus.BAD_REQUEST, "Missing TransID or TransAmount")
+        try:
+            paid = datetime.strptime(str(payload.get("TransTime") or ""), "%Y%m%d%H%M%S")   # Kenya time
+        except ValueError:
+            paid = datetime.now(KENYA_TZ).replace(tzinfo=None)
+        paid_at = paid.replace(tzinfo=KENYA_TZ).astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        name = " ".join(" ".join(str(payload.get(k) or "") for k in ("FirstName", "MiddleName", "LastName")).split())[:120]
+        phone, ref = str(payload.get("MSISDN") or "")[:40], str(payload.get("BillRefNumber") or "")[:60]
+        raw = json.dumps(payload)[:4000]
+        company = self.registry.match(ref, phone)
+        if company:
+            branches = len(self.tenants.get(company).store.stations())
+            pay = self.registry.apply_payment(company, amount, branches, today(), "mpesa", "safaricom", trans_id=trans_id,
+                                              phone=phone, payer_name=name, bill_ref=ref, paid_at=paid_at, raw=raw)
+            if pay:
+                self._payment_emails(company, pay)
+        else:
+            pay = self.registry.record_unmatched(amount, trans_id, phone, name, ref, paid_at, raw)
+            if pay:
+                self._owner_email("PetroKenya: payment to match — KES %s" % "{:,.0f}".format(amount),
+                                  "A subscription payment came in that doesn't name a company code.\n\n"
+                                  "M-Pesa code: %s\nAmount: KES %s\nFrom: %s %s\nAccount number typed: %s\n\n"
+                                  "Give it to the right company on the owner dashboard (/owner).\n"
+                                  % (trans_id, "{:,.2f}".format(amount), name, phone, ref or "(none)"))
+        return pay
+
+    def _owner_email(self, subject, body):
+        owners = [e.strip() for e in self.registry.plan()["owner_emails"].replace(";", ",").split(",") if e.strip()]
+        if owners and self.mailer.configured:
+            self.mailer.send(owners, subject, body)
+
+    def _payment_emails(self, company, pay):
+        """Tell the company its payment arrived, and the owner who paid."""
+        company = self.registry.get(company["id"])
+        tenant = self.tenants.get(company)
+        to = company_emails(tenant)
+        until = companies_date(pay["paid_until_after"])
+        if to and self.mailer.configured:
+            self.mailer.send(to, "PetroKenya: payment received — thank you",
+                             "We received KES %s for %s (company code %s)%s.\n\nYour subscription is now paid until %s.\n"
+                             "The receipt is in the app under Account → Subscription.\n"
+                             % ("{:,.2f}".format(pay["amount"]), company["name"], company["code"],
+                                " — M-Pesa " + pay["trans_id"] if pay["trans_id"] else "", until))
+        self._owner_email("PetroKenya: %s paid KES %s" % (company["name"], "{:,.0f}".format(pay["amount"])),
+                          "%s (code %s) paid KES %s by %s%s.\nPaid until %s (%s days added).\n"
+                          % (company["name"], company["code"], "{:,.2f}".format(pay["amount"]), pay["method"],
+                             " " + pay["trans_id"] if pay["trans_id"] else "", until, pay["days_added"]))
+
     def _signup(self, body):
         """A new company: its name and code, first branch and admin account, on a free trial."""
         plan = self.registry.plan()
@@ -1850,9 +2055,7 @@ class Handler(BaseHTTPRequestHandler):
             raise
         self._note_active()
         sub = self._subscription()
-        owners = [e.strip() for e in plan["owner_emails"].replace(";", ",").split(",") if e.strip()]
-        if owners and self.mailer.configured:
-            self.mailer.send(owners, "PetroKenya: new sign-up — %s" % company["name"],
+        self._owner_email("PetroKenya: new sign-up — %s" % company["name"],
                              "%s signed up for a free trial.\n\nCompany: %s (code %s)\nBranch: %s\nContact: %s, %s, %s\n"
                              "Trial ends: %s\n" % (company["name"], company["name"], code, branch, full_name, phone,
                                                     email, company["trial_ends"]))
@@ -1898,7 +2101,24 @@ class Handler(BaseHTTPRequestHandler):
             sub = self._subscription()
             if user["role"] != "admin":         # others only need to know whether they can save
                 sub = {k: sub[k] for k in ("status", "read_only", "ends", "days_left", "sales_phone")}
+            else:
+                sub["payments"] = [{k: p[k] for k in ("id", "paid_at", "amount", "method", "trans_id", "reference",
+                                                      "days_added", "paid_until_after")}
+                                   for p in self.registry.payments(self.company["id"])]
             return self._json(HTTPStatus.OK, {"subscription": sub})
+        mm = re.fullmatch(r"/api/subscription/receipts/(\d+)\.pdf", path)
+        if mm and m == "GET":
+            self._require_admin(user)
+            pay = self.registry.payment(int(mm.group(1)))
+            if not pay or pay["company_id"] != self.company["id"]:
+                raise ApiError(HTTPStatus.NOT_FOUND, "Receipt not found")
+            data = receipt_pdf(pay, self.registry.get(self.company["id"]), self.settings.all()["company_name"])
+            return self._send(HTTPStatus.OK, data, "application/pdf", {
+                "Content-Disposition": 'attachment; filename="petrokenya-receipt-%d.pdf"' % pay["id"]})
+        # ── The owner: running the service ──
+        if path == "/api/owner/billing/register" and m == "POST":
+            self._require_owner(user)
+            return self._json(HTTPStatus.OK, {"registered": register_billing(self.registry, self.mpesa, self._public_url())})
         if path == "/api/me/logout-all" and m == "POST":
             ended = self.auth.logout_everywhere(user["id"], keep_token=self._session()[1])
             return self._json(HTTPStatus.OK, {"signed_out": ended})
@@ -2371,7 +2591,7 @@ def run_company_jobs(tenants, overdue=True):
 
 
 def start_background_jobs(handler, every=600):
-    """Backups are checked every 10 minutes, overdue invoices every 30."""
+    """Backups are checked every 10 minutes, overdue invoices every 30, subscription reminders hourly."""
     def loop():
         n = 0
         while True:
@@ -2379,6 +2599,11 @@ def start_background_jobs(handler, every=600):
                 run_company_jobs(handler.tenants, overdue=n % 3 == 0)
             except Exception as e:  # pragma: no cover - keep the schedule alive
                 sys.stderr.write("Background jobs failed: %r\n" % e)
+            if n % 6 == 0:
+                try:
+                    send_reminders(handler.tenants, handler.mailer, handler.sms)
+                except Exception as e:  # pragma: no cover
+                    sys.stderr.write("Subscription reminders failed: %r\n" % e)
             n += 1
             time.sleep(every)
     threading.Thread(target=loop, daemon=True, name="jobs").start()
@@ -2459,6 +2684,7 @@ def open_companies(db_path=DB_PATH):
 def make_server(host=HOST, port=PORT, db_path=DB_PATH, bootstrap=True):
     registry, tenants = open_companies(db_path)
     home = tenants.home()
+    home.backups.extra = [("platform.sqlite3", registry.conn, registry.lock)]   # the list of companies, with the home backup
     if bootstrap:
         bootstrap_admin(home.auth)
     parts = {part: getattr(home, part) for part in TENANT_PARTS}
