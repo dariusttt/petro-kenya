@@ -16,7 +16,7 @@ import os
 import re
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
 
 from business import Error
@@ -26,6 +26,30 @@ CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,18}[a-z0-9]$")
 RESERVED_CODES = frozenset({
     "api", "www", "admin", "owner", "owners", "app", "help", "support", "demo", "test", "petrokenya",
     "billing", "signup", "login", "static", "mail", "root", "system", "home", "welcome"})
+
+
+# What the service costs and how billing works; the owner changes these on the owner dashboard
+PLAN_DEFAULTS = {
+    "price_per_branch": 3000,   # KES per branch per month
+    "trial_days": 30,           # free trial for a new company
+    "grace_days": 7,            # after the paid time ends, it keeps working this many days
+    "annual_months": 10,        # paying for a year costs this many months (12 for the price of 10)
+    "billing_shortcode": "",    # the paybill (or till) customers pay their subscription to
+    "billing_type": "paybill",  # "paybill": account number = company code; "till": matched by phone
+    "signups_open": True,       # anyone can sign up on the website
+    "owner_emails": "",         # told about new sign-ups and payments
+    "sales_phone": "",          # shown on the website and to companies that are paused
+}
+MONTH_DAYS = 30
+
+
+def add_days(date_str, days):
+    return (datetime.strptime(date_str, "%Y-%m-%d") + timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def days_between(a, b):
+    """Days from date a to date b (positive when b is later)."""
+    return (datetime.strptime(b, "%Y-%m-%d") - datetime.strptime(a, "%Y-%m-%d")).days
 
 
 def now_iso():
@@ -164,6 +188,83 @@ class Companies:
         with self.lock:
             self.conn.execute("DELETE FROM companies WHERE id = ? AND home = 0", (cid,))
             self.conn.commit()
+
+    def signups_from(self, ip, since):
+        with self.lock:
+            return self.conn.execute("SELECT COUNT(*) FROM companies WHERE signup_ip = ? AND created_at > ?",
+                                     (ip, since)).fetchone()[0]
+
+    # ── The plan: price, trial and billing details ──
+    def plan(self):
+        out = dict(PLAN_DEFAULTS)
+        out.update({k: v for k, v in (self.kv_get("plan") or {}).items() if k in PLAN_DEFAULTS})
+        return out
+
+    def set_plan(self, changes):
+        plan = self.plan()
+        for key, val in (changes or {}).items():
+            if key not in PLAN_DEFAULTS:
+                continue
+            if key == "signups_open":
+                plan[key] = bool(val)
+            elif key == "billing_type":
+                plan[key] = "till" if val == "till" else "paybill"
+            elif key == "billing_shortcode":
+                code = re.sub(r"\s", "", str(val or ""))
+                if code and not re.fullmatch(r"\d{5,7}", code):
+                    raise Error(HTTPStatus.BAD_REQUEST, "A paybill or till number is 5 to 7 digits")
+                plan[key] = code
+            elif key in ("owner_emails", "sales_phone"):
+                text = " ".join(str(val or "").split())[:200]
+                if any(ch in text for ch in "<>{}"):
+                    raise Error(HTTPStatus.BAD_REQUEST, "Check the %s" % key.replace("_", " "))
+                plan[key] = text
+            else:
+                try:
+                    v = float(val)
+                except (TypeError, ValueError):
+                    v = -1
+                limits = {"price_per_branch": (0, 1_000_000), "trial_days": (0, 365), "grace_days": (0, 90),
+                          "annual_months": (1, 12)}[key]
+                if not limits[0] <= v <= limits[1] or v != v:
+                    raise Error(HTTPStatus.BAD_REQUEST, "Check the value for %s" % key.replace("_", " "))
+                plan[key] = int(v) if key != "price_per_branch" else round(v, 2)
+        self.kv_set("plan", plan)
+        return plan
+
+    def price(self, company, plan=None):
+        plan = plan or self.plan()
+        return company["price_per_branch"] if company["price_per_branch"] is not None else plan["price_per_branch"]
+
+    def subscription(self, company, branches, today, plan=None):
+        """Where a company stands: free, trial, active, overdue (still working, in the grace days),
+        locked (read-only until it pays) or suspended (paused by the owner)."""
+        plan = plan or self.plan()
+        price = self.price(company, plan)
+        billed = max(1, int(branches or 0))
+        monthly = round(price * billed)
+        out = {"code": company["code"], "branches": billed, "price_per_branch": price, "monthly": monthly,
+               "annual": monthly * plan["annual_months"], "annual_months": plan["annual_months"],
+               "trial_ends": company["trial_ends"], "paid_until": company["paid_until"],
+               "pay_to": {"shortcode": plan["billing_shortcode"], "type": plan["billing_type"],
+                          "account": company["code"]},
+               "sales_phone": plan["sales_phone"], "ends": None, "days_left": None, "grace_until": None,
+               "read_only": False}
+        if company["free"]:
+            out["status"] = "free"
+            return out
+        ends = max(company["trial_ends"] or "", company["paid_until"] or "") or today
+        out["ends"] = ends
+        if company["suspended_at"]:
+            out.update(status="suspended", read_only=True)
+        elif today <= ends:
+            in_trial = (company["trial_ends"] or "") >= today and (company["paid_until"] or "") < today
+            out.update(status="trial" if in_trial else "active", days_left=days_between(today, ends))
+        else:
+            grace_until = add_days(ends, plan["grace_days"])
+            out.update(grace_until=grace_until, days_left=-days_between(ends, today),
+                       status="overdue" if today <= grace_until else "locked", read_only=today > grace_until)
+        return out
 
     # ── Small stored values ──
     def kv_get(self, key, default=None):

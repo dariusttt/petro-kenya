@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>PetroKenya — Fuel station management</title>
+<meta name="description" content="PetroKenya checks every day's pumps, tanks, cash and M-Pesa at your fuel station and tells you the moment something doesn't add up. Free 30-day trial.">
+<meta name="theme-color" content="#080c08">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css?v=34">
+<link rel="stylesheet" href="css/site.css?v=34">
+</head>
+<body class="site">
+
+<header class="site-top">
+  <a class="logo" href="/welcome.html" style="text-decoration:none">
+    <div class="logo-mark">⛽</div>
+    <div class="logo-text"><h1 translate="no">Petro<span>Kenya</span></h1><small>STATION MANAGEMENT SYSTEM</small></div>
+  </a>
+  <a class="btn btn-o btn-sm" href="/">Sign in</a>
+</header>
+
+<main class="site-main">
+  <!-- Hero -->
+  <section class="hero">
+    <h2>Stop losing money at your fuel station.</h2>
+    <p>PetroKenya checks every day's pumps, tanks, cash and M-Pesa — and tells you the moment something
+      doesn't add up. From your phone, for every branch, even when you're not there.</p>
+    <div class="hero-cta">
+      <a class="btn btn-g" href="#signup">Start your free <span class="js-trial">30</span>-day trial</a>
+      <a class="btn btn-o" href="#pricing">See the price</a>
+    </div>
+    <div class="hero-note">No payment to start · Works on any smartphone · English and Kiswahili</div>
+  </section>
+
+  <!-- What it catches -->
+  <section>
+    <h3 class="site-h">The losses it catches</h3>
+    <div class="cards">
+      <div class="card"><div class="card-ico">🛢️</div><b>Tank shortages</b>
+        <p>Dips are checked against pump sales and deliveries every day, so missing litres show the same day.</p></div>
+      <div class="card"><div class="card-ico">🧑‍🔧</div><b>Attendants who are short</b>
+        <p>Each attendant's sales come from their own pumps' meters. Cash, M-Pesa and card handed in are checked against them.</p></div>
+      <div class="card"><div class="card-ico">📲</div><b>M-Pesa that doesn't match</b>
+        <p>Payments to your tills are reported by Safaricom straight into the app and compared with what was typed.</p></div>
+      <div class="card"><div class="card-ico">🧾</div><b>Credit customers who don't pay</b>
+        <p>Invoices, statements, payments on later days and an alert when an invoice is overdue.</p></div>
+      <div class="card"><div class="card-ico">🚚</div><b>Short deliveries</b>
+        <p>Each delivery is compared with the order, and the supplier's eTIMS invoice is recorded for your input VAT.</p></div>
+      <div class="card"><div class="card-ico">↩️</div><b>Fuel returned to tank</b>
+        <p>RTT is recorded per pump and taken off the meters, with an alert when it's more than usual.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <h3 class="site-h">And runs the station day to day</h3>
+    <ul class="ticks">
+      <li>Daily entry on the phone: pump meters, dips, payments, expenses, gas and lubricants</li>
+      <li>Works without internet and sends the day when it reconnects</li>
+      <li>Owner, branch manager and pump staff each see what they should — staff never see costs or profit</li>
+      <li>Managers approve each day; every change is kept in its history</li>
+      <li>VAT and eTIMS figures each month, ready for filing on iTax</li>
+      <li>Nightly backups by email, as a PDF report you can read on any phone</li>
+      <li>Alerts by email for shortages, low stock and overdue invoices</li>
+    </ul>
+  </section>
+
+  <!-- Pricing -->
+  <section id="pricing">
+    <h3 class="site-h">Simple price, per branch</h3>
+    <div class="price-box">
+      <div class="price-main"><span class="js-price">KES 3,000</span><small> per branch, per month</small></div>
+      <ul class="ticks">
+        <li>First <b class="js-trial">30</b> days free — everything included</li>
+        <li>Pay for a year: <b>12 months for the price of <span class="js-annual">10</span></b></li>
+        <li>Pay by M-Pesa. No contract — stop any time, and your records stay yours to download</li>
+      </ul>
+      <table class="price-eg">
+        <thead><tr><th>Branches</th><th>A month</th><th>A year</th></tr></thead>
+        <tbody id="priceRows"></tbody>
+      </table>
+      <div class="m-sub js-sales" hidden style="margin:12px 0 0">Want help setting it up and training your staff?
+        Call <b class="js-phone"></b>.</div>
+    </div>
+  </section>
+
+  <!-- Sign-up -->
+  <section id="signup">
+    <h3 class="site-h">Start your free trial</h3>
+    <div class="signup-closed warn-note" id="signupClosed" hidden></div>
+    <form class="signup" id="signupForm" onsubmit="signUp(event)" autocomplete="on">
+      <fieldset>
+        <legend>Your company</legend>
+        <div class="ig"><label for="suCompany">Company name</label>
+          <input id="suCompany" maxlength="80" required placeholder="e.g. Baraka Petroleum Ltd" autocomplete="organization"
+                 oninput="suggestCode()"></div>
+        <div class="ig"><label for="suCode">Company code — everyone types it when signing in</label>
+          <input id="suCode" maxlength="20" required placeholder="e.g. baraka-petroleum" autocapitalize="none"
+                 spellcheck="false" pattern="[a-z0-9][a-z0-9\-]{1,18}[a-z0-9]" oninput="codeTyped=true;this.value=this.value.toLowerCase()"
+                 title="3 to 20 lower-case letters, numbers or dashes" translate="no"></div>
+        <div class="ig"><label for="suBranch">Your first branch (add more later)</label>
+          <input id="suBranch" maxlength="60" required placeholder="e.g. Eldoret Town"></div>
+      </fieldset>
+      <fieldset>
+        <legend>You — the administrator</legend>
+        <div class="ig"><label for="suName">Your name</label>
+          <input id="suName" maxlength="60" required autocomplete="name"></div>
+        <div class="ig"><label for="suPhone">Phone</label>
+          <input id="suPhone" type="tel" required placeholder="0712 345 678" autocomplete="tel"></div>
+        <div class="ig"><label for="suEmail">Email — reminders, alerts and backups go here</label>
+          <input id="suEmail" type="email" required autocomplete="email"></div>
+        <div class="ig"><label for="suUser">Username</label>
+          <input id="suUser" maxlength="32" required autocapitalize="none" spellcheck="false" autocomplete="username"
+                 pattern="[A-Za-z0-9._\-]{3,32}" title="3 to 32 letters, numbers, dots, dashes or underscores"></div>
+        <div class="ig"><label for="suPass">Password (8+ characters, not a common one)</label>
+          <input id="suPass" type="password" required minlength="8" autocomplete="new-password"></div>
+        <div class="ig hp" aria-hidden="true"><label for="suSite">Website</label>
+          <input id="suSite" tabindex="-1" autocomplete="off"></div>
+      </fieldset>
+      <label class="agree"><input type="checkbox" id="suAgree" required> I agree to the
+        <a href="/terms.html" target="_blank">Terms</a> and the <a href="/privacy.html" target="_blank">Privacy notice</a></label>
+      <div class="login-error" id="suError"></div>
+      <button class="btn btn-g" id="suBtn" type="submit" style="width:100%">🚀 Start my free trial</button>
+    </form>
+    <div class="signup-done" id="signupDone" hidden>
+      <div class="done-ico">✅</div>
+      <h4>Welcome to PetroKenya!</h4>
+      <p>Your company code is</p>
+      <div class="done-code" id="doneCode" translate="no"></div>
+      <p>Write it down — you and your staff type it, with a username and password, when signing in on a new phone.
+        Your free trial ends on <b id="doneTrial"></b>.</p>
+      <a class="btn btn-g" href="/" style="width:100%">Open my dashboard →</a>
+      <p class="m-sub" style="margin-top:12px">Next: add your other branches and your staff under 👤 Account.</p>
+    </div>
+  </section>
+</main>
+
+<footer class="site-foot">
+  <span>© <span id="year"></span> PetroKenya</span> ·
+  <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a> · <a href="/">Sign in</a>
+  <span class="js-sales" hidden> · Call <b class="js-phone"></b></span>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const kes = n => 'KES ' + Number(n || 0).toLocaleString('en-KE', { maximumFractionDigits: 0 });
+let codeTyped = false;
+$('year').textContent = new Date().getFullYear();
+
+// A company code from its name, the same way the server suggests it
+function makeCode(name) {
+  let words = String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const kept = words.filter(w => !['ltd', 'limited', 'co', 'company', 'the', 'and', 'enterprises'].includes(w));
+  if (kept.length) words = kept;
+  let code = '';
+  for (const w of words) { const next = code ? code + '-' + w : w; if (next.length > 20) break; code = next; }
+  return (code || words.join('')).slice(0, 20).replace(/^-+|-+$/g, '');
+}
+function suggestCode() { if (!codeTyped) $('suCode').value = makeCode($('suCompany').value); }
+
+async function loadPlan() {
+  try {
+    const plan = await (await fetch('/api/plan')).json();
+    document.querySelectorAll('.js-trial').forEach(e => { e.textContent = plan.trial_days; });
+    document.querySelectorAll('.js-price').forEach(e => { e.textContent = kes(plan.price_per_branch); });
+    document.querySelectorAll('.js-annual').forEach(e => { e.textContent = plan.annual_months; });
+    $('priceRows').innerHTML = [1, 2, 3, 5].map(n =>
+      `<tr><td>${n}</td><td>${kes(n * plan.price_per_branch)}</td><td>${kes(n * plan.price_per_branch * plan.annual_months)}</td></tr>`).join('');
+    if (plan.sales_phone) {
+      document.querySelectorAll('.js-phone').forEach(e => { e.textContent = plan.sales_phone; });
+      document.querySelectorAll('.js-sales').forEach(e => { e.hidden = false; });
+    }
+    if (!plan.signups_open) {
+      $('signupForm').hidden = true;
+      $('signupClosed').hidden = false;
+      $('signupClosed').textContent = 'New sign-ups are paused for now.' +
+        (plan.sales_phone ? ' Call ' + plan.sales_phone + ' and we\'ll set you up.' : '');
+    }
+  } catch (e) { /* the page still works with the numbers it was written with */ }
+}
+
+async function signUp(evt) {
+  evt.preventDefault();
+  const btn = $('suBtn');
+  btn.disabled = true;
+  $('suError').textContent = '';
+  const v = id => $(id).value.trim();
+  try {
+    const res = await fetch('/api/signup', {
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ company_name: v('suCompany'), code: v('suCode'), branch: v('suBranch'), full_name: v('suName'),
+        phone: v('suPhone'), email: v('suEmail'), username: v('suUser'), password: $('suPass').value, website: v('suSite') })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Sign-up failed — try again');
+    // The app on this phone opens straight into the new company
+    try {
+      localStorage.setItem('pk_company', JSON.stringify(data.company));
+      localStorage.setItem('pk_brand_v1', JSON.stringify({ company_name: data.company.name }));
+      localStorage.setItem('pk_user', JSON.stringify(data.user));
+    } catch (e) { /* storage blocked: the app asks for the code */ }
+    $('doneCode').textContent = data.company.code;
+    $('doneTrial').textContent = new Date(data.subscription.ends + 'T00:00:00')
+      .toLocaleDateString('en-KE', { day: 'numeric', month: 'long', year: 'numeric' });
+    $('signupForm').hidden = true;
+    $('signupDone').hidden = false;
+    $('signup').scrollIntoView({ behavior: 'smooth' });
+  } catch (e) {
+    $('suError').textContent = e.message === 'Failed to fetch' ? 'No connection — check your internet and try again' : e.message;
+  } finally { btn.disabled = false; }
+}
+loadPlan();
+</script>
+</body>
+</html>

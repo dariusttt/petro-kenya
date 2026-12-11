@@ -210,6 +210,26 @@ another's records, users or settings.
 - **M-Pesa:** Safaricom reports each company's payments to its own address
   (`/api/c2b/<company code>/<secret>/…`).
 
+## Selling it: sign-up, free trial and subscriptions
+
+- **Website:** `/welcome` explains PetroKenya and its price, and has the sign-up form.
+  `/terms` and `/privacy` are the terms of service and privacy notice. The sign-in
+  screen links to the website.
+- **Sign-up:** a station owner enters their company name, a company code (suggested
+  from the name), their first branch, and their own details and password. That makes
+  the company with them as its admin and starts the **free trial**. Sign-ups from one
+  connection are limited to 3 a day, and a hidden box catches robots.
+- **Price:** set per branch per month. A company's monthly amount is its number of
+  branches × the price; a year costs 10 months' price (12 for 10). The trial length,
+  grace days, price, paybill and whether sign-ups are open are the owner's settings.
+- **Subscription status:** admins see it on the main page as the end of the trial or of
+  the paid time comes near, and under 👤 Account → 💳 Subscription, with how to pay
+  (paybill, account = company code).
+- **Not paid:** when the trial or paid time ends, the app keeps working for the grace
+  days (7), then becomes **read-only**. Everyone can still sign in, see and download
+  records and backups, but not save, until it's paid. A company the owner pauses is
+  read-only too. The home company is free and never limited.
+
 ## Accounts & permissions
 
 | Role | Can do |

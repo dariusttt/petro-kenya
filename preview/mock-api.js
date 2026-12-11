@@ -543,6 +543,8 @@
     let m;
 
     if (path === '/api/me') return { user: pu, company: companyPublic(db) };
+    // The example company doesn't pay a subscription (sign-up and billing need the real server)
+    if (path === '/api/subscription') return { subscription: { status: 'free', read_only: false } };
     if (path === '/api/me/contact') { user.email = String(body.email || '').trim() || null; user.phone = String(body.phone || '').trim() || null; return { user: publicUser(user) }; }
     if (path === '/api/me/name') { user.full_name = String(body.full_name || '').trim().slice(0, 60) || null; return { user: publicUser(user) }; }
     if (path === '/api/me/password') {

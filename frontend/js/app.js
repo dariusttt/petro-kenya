@@ -100,7 +100,7 @@ async function flushOutbox() {
         storeSet(OUTBOX_KEY, outboxAll().filter(o => !(o.user === item.user && o.queued_at === item.queued_at)));
         sent++;
       } catch (e) {
-        if (!ONLINE || e.status === 401) break;                     // try again later
+        if (!ONLINE || e.status === 401 || e.status === 402) break;  // try again later (402: subscription lapsed)
         storeSet(OUTBOX_KEY, outboxAll().map(o =>
           o.user === item.user && o.queued_at === item.queued_at ? { ...o, error: e.message } : o));
         toast(`⚠️ Couldn't send ${item.rec.report_date}: ${e.message}`, true);
@@ -314,6 +314,7 @@ async function logout() {
   closeStatement();
   closeBin();
   ALERTS = []; CUSTOMERS = []; STATIONS = [];
+  SUB = null; renderSubBanner();
   renderStationPickers();
   $('alertBtn').hidden = true; $('alertCount').hidden = true;
   clearFormForNewEntry();
@@ -583,6 +584,7 @@ async function loadTaxRates() {
 }
 
 async function startSession() {
+  loadSubscription();
   await loadStations();
   await loadTaxRates();
   applyUserToUI();
@@ -611,6 +613,7 @@ function openAccount() {
   document.querySelectorAll('#accountOverlay details.acct-sec').forEach(d => { d.open = false; });
   ['pwCurrent', 'pwNew'].forEach(id => $(id).value = '');
   ['adminGroup', 'companySec', 'stationsSec', 'usersSec', 'alertSettingsSec', 'taxSec', 'backupSec'].forEach(id => { $(id).hidden = !isAdmin; });
+  renderSubSection();
   if (isAdmin) {
     const code = COMPANY_INFO && COMPANY_INFO.code;
     $('coCodeNote').hidden = !code;
@@ -3300,6 +3303,84 @@ async function installApp() {
   $('installBtn').style.display = 'none';
 }
 
+// ── Subscription: trial days left, when to pay, read-only once it has lapsed ──
+let SUB = null;
+const fmtKes = n => 'KES ' + Number(n || 0).toLocaleString('en-KE', { maximumFractionDigits: 0 });
+const fmtDay = d => d ? new Date(d + 'T00:00:00').toLocaleDateString(LOCALE, { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const dayCount = n => `${n} day${n === 1 ? '' : 's'}`;
+
+function payHow(s) {
+  const p = s.pay_to || {};
+  if (!p.shortcode) return s.sales_phone ? `PetroKenya (call ${esc(s.sales_phone)})` : 'PetroKenya';
+  return p.type === 'paybill' ? `M-Pesa paybill <b>${esc(p.shortcode)}</b>, account <b translate="no">${esc(p.account)}</b>`
+    : `M-Pesa till <b>${esc(p.shortcode)}</b>`;
+}
+
+async function loadSubscription() {
+  try { SUB = (await api('GET', '/subscription')).subscription; } catch (e) { return; }
+  renderSubBanner();
+  if ($('accountOverlay').classList.contains('open')) renderSubSection();
+}
+
+function renderSubBanner() {
+  const s = SUB, admin = USER && USER.role === 'admin';
+  let cls = '', html = '';
+  if (s && USER) {
+    if (s.status === 'trial' && admin) {
+      cls = s.days_left <= 7 ? 'due' : 'trial';
+      html = `🎁 Free trial — <b>${dayCount(s.days_left)} left</b> (ends ${fmtDay(s.ends)}). To keep going, pay ${fmtKes(s.monthly)} a month to ${payHow(s)}.`;
+    } else if (s.status === 'active' && admin && s.days_left <= 7) {
+      cls = 'due';
+      html = `💳 Paid until ${fmtDay(s.ends)} — ${dayCount(s.days_left)} left. Next payment: ${fmtKes(s.monthly)} to ${payHow(s)}.`;
+    } else if (s.status === 'overdue' && admin) {
+      cls = 'bad';
+      html = `⚠️ Your subscription ended on ${fmtDay(s.ends)}. Pay ${fmtKes(s.monthly)} to ${payHow(s)} by ${fmtDay(s.grace_until)} — after that the app becomes read-only.`;
+    } else if (s.status === 'locked') {
+      cls = 'bad';
+      html = `🔒 Read-only: the subscription ended on ${fmtDay(s.ends)}. Records can be viewed and downloaded, not saved. ` +
+        (admin ? `Pay ${fmtKes(s.monthly)} to ${payHow(s)} and it opens again once the payment comes in.` : 'Ask your administrator to renew it.');
+    } else if (s.status === 'suspended') {
+      cls = 'bad';
+      html = '🔒 This account is paused, so the app is read-only.' + (s.sales_phone ? ` Call ${esc(s.sales_phone)}.` : '');
+    }
+  }
+  $('subBanner').hidden = !html;
+  $('subBanner').className = 'sub-banner ' + cls;
+  $('subBanner').innerHTML = html;
+}
+
+// Account → 💳 Subscription (admins of companies that pay)
+function renderSubSection() {
+  const s = SUB, show = !!(USER && USER.role === 'admin' && s && s.status !== 'free' && s.monthly != null);
+  $('subSec').hidden = !show;
+  if (!show) return;
+  const state = {
+    trial: `Free trial · ${dayCount(s.days_left)} left`, active: `Paid until ${fmtDay(s.ends)}`,
+    overdue: '⚠️ Payment overdue', locked: '🔒 Read-only — not paid', suspended: '🔒 Paused'
+  }[s.status] || s.status;
+  $('subSum').textContent = state;
+  const p = s.pay_to || {};
+  const steps = !p.shortcode ? `<div>Call ${esc(s.sales_phone || 'PetroKenya')} for payment details.</div>`
+    : p.type === 'paybill'
+      ? `<ol><li>M-Pesa → Lipa na M-Pesa → <b>Pay Bill</b></li><li>Business number: <b>${esc(p.shortcode)}</b></li>
+         <li>Account number: <b translate="no">${esc(p.account)}</b></li><li>Amount: <b>${fmtKes(s.monthly)}</b> for a month, or <b>${fmtKes(s.annual)}</b> for a year</li></ol>`
+      : `<ol><li>M-Pesa → Lipa na M-Pesa → <b>Buy Goods and Services</b></li><li>Till number: <b>${esc(p.shortcode)}</b></li>
+         <li>Amount: <b>${fmtKes(s.monthly)}</b> for a month, or <b>${fmtKes(s.annual)}</b> for a year</li><li>Pay from the phone number on your account, so the payment is matched to you</li></ol>`;
+  $('subBody').innerHTML = `
+    <dl class="sub-grid">
+      <dt>Status</dt><dd>${esc(state)}</dd>
+      ${s.status === 'trial' ? `<dt>Trial ends</dt><dd>${fmtDay(s.trial_ends)}</dd>` : ''}
+      ${s.paid_until ? `<dt>Paid until</dt><dd>${fmtDay(s.paid_until)}</dd>` : ''}
+      <dt>Branches</dt><dd>${s.branches} × ${fmtKes(s.price_per_branch)}</dd>
+      <dt>Monthly</dt><dd><b>${fmtKes(s.monthly)}</b></dd>
+      <dt>A year</dt><dd>${fmtKes(s.annual)} <small>(12 months for the price of ${s.annual_months})</small></dd>
+    </dl>
+    <div class="sub-pay">💚 How to pay${steps}</div>
+    <div class="m-sub" style="margin:0">Payments add time from the end of what's already paid (or the trial), so paying early
+      loses nothing. The amount goes up with each branch you add.</div>
+    <div id="subPays"></div>`;
+}
+
 // ── The company's name at the top (set by the admin under Account → Company) ──
 const BRAND_KEY = 'pk_brand_v1';
 let COMPANY = '';
@@ -3387,6 +3468,7 @@ document.addEventListener('visibilitychange', () => {
     loadRecordForDateAndStation();
   }
   refreshRecs();
+  loadSubscription();
 });
 window.addEventListener('online', async () => {
   if (!USER) return;
