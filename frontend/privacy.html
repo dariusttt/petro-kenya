@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>Privacy notice — PetroKenya</title>
+<meta name="theme-color" content="#080c08">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css?v=34">
+<link rel="stylesheet" href="css/site.css?v=34">
+</head>
+<body class="site">
+<header class="site-top">
+  <a class="logo" href="/welcome.html" style="text-decoration:none">
+    <div class="logo-mark">⛽</div>
+    <div class="logo-text"><h1 translate="no">Petro<span>Kenya</span></h1><small>STATION MANAGEMENT SYSTEM</small></div>
+  </a>
+  <a class="btn btn-o btn-sm" href="/">Sign in</a>
+</header>
+<main class="site-main doc">
+  <h2>Privacy notice</h2>
+  <p class="when">Last updated: December 2026</p>
+  <p>This notice explains what personal data PetroKenya ("we") holds, why, and your rights under Kenya's
+    Data Protection Act, 2019.</p>
+
+  <h3>Who is responsible for what</h3>
+  <p>Each company that uses PetroKenya decides what is recorded about its station, staff and customers; for that
+    data the company is the data controller and we process it on its behalf. For the details of the people who sign
+    up and pay for PetroKenya, we are the data controller.</p>
+
+  <h3>What we hold</h3>
+  <ul>
+    <li><b>Accounts:</b> names, usernames, phone numbers and email addresses of the people a company adds.
+      Passwords are stored only in a scrambled (hashed) form that we cannot read.</li>
+    <li><b>Station records:</b> what the company enters — sales, readings, payments, attendants' names, credit
+      customers' names, phone numbers and KRA PINs, receipt photos.</li>
+    <li><b>M-Pesa payments</b> to a company's tills, when it connects them: the amount, time, M-Pesa code and
+      the payer's name and (partly hidden) number as Safaricom reports them.</li>
+    <li><b>Subscription payments</b> to PetroKenya, and the contact details given when signing up.</li>
+    <li><b>Security records:</b> sign-in times and the internet address used, to stop break-ins.</li>
+  </ul>
+
+  <h3>Why we use it</h3>
+  <ul>
+    <li>To run the service for the company: calculations, alerts, reports, backups and sign-in.</li>
+    <li>To bill the subscription and send reminders, receipts and important notices.</li>
+    <li>To keep accounts secure and fix problems.</li>
+  </ul>
+  <p>We never sell personal data or use it for advertising.</p>
+
+  <h3>Who else sees it</h3>
+  <p>Only the services that make PetroKenya work, each for its own part: our hosting provider (where the
+    databases are kept), the email and SMS services that deliver alerts, reset codes and backups, and Safaricom
+    for M-Pesa. Some of these keep data on servers outside Kenya, with safeguards for its protection. We share
+    data with authorities only when the law requires it.</p>
+
+  <h3>How long we keep it</h3>
+  <p>For as long as the company uses PetroKenya. Nightly backups are kept for 14 days. When a company stops, its
+    data is deleted within 90 days, unless the law requires us to keep part of it (for example payment records).</p>
+
+  <h3>How we protect it</h3>
+  <p>Every connection is encrypted (https), each company has its own separate database, staff can be limited
+    to their own branch and never see costs or profit, and every change to a day's record is kept in its history.</p>
+
+  <h3>Your rights</h3>
+  <p>You can ask to see the personal data we hold about you, to correct it, to delete it, or object to its use.
+    If your data was entered by a fuel station company, ask that company first; we will help it answer.
+    You can also complain to the Office of the Data Protection Commissioner (odpc.go.ke).</p>
+
+  <h3>Contact</h3>
+  <p>For any privacy question: <span class="js-contact">use the contact number on the PetroKenya website</span>.</p>
+</main>
+<footer class="site-foot">
+  <span>© <span id="year"></span> PetroKenya</span> ·
+  <a href="/welcome.html">Home</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a> · <a href="/">Sign in</a>
+</footer>
+<script>
+document.getElementById('year').textContent = new Date().getFullYear();
+// The contact number comes from the service's settings
+fetch('/api/plan').then(r => r.json()).then(p => {
+  document.querySelectorAll('.js-contact').forEach(e => {
+    e.textContent = p.sales_phone ? 'call or WhatsApp ' + p.sales_phone : 'use the contact number on the PetroKenya website';
+  });
+}).catch(() => {});
+</script>
+</body>
+</html>

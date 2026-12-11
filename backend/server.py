@@ -57,6 +57,9 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/credit/received?station=&date=   (credit customers' payments at the station that day)
     GET    /api/credit/unpaid?station=           (credit invoices not yet paid, oldest first)
     GET|PUT /api/roster?station= {assignments: {p1: name…}}   (who works which pump; PUT: manager, admin)
+    GET    /api/plan   POST /api/signup {company_name, code, branch, full_name, phone, email, username, password}
+    GET    /api/subscription   (status, days left, read-only; admins also see the price and how to pay)
+    Once a company's subscription has lapsed past its grace days, saving is refused with 402.
     GET    /api/branding?company=   (no sign-in: the company name; found: false for an unknown code)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
@@ -81,6 +84,7 @@ import mimetypes
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import sys
 import threading
@@ -1350,6 +1354,23 @@ class Tenants:
         for company in self.registry.all():
             yield self.get(company)
 
+    def discard(self, company):
+        """Close and delete a company that never got going (a sign-up that failed half way)."""
+        with self.lock:
+            tenant = self.open.pop(company["id"], None)
+        if tenant:
+            tenant.store.conn.close()
+        self.registry.remove(company["id"])
+        if not company["home"] and company.get("folder"):
+            shutil.rmtree(self.registry.folder(company), ignore_errors=True)
+
+
+SIGNUPS_PER_IP_PER_DAY = 3
+# What still works while a company's subscription has lapsed: signing in and out, people's own
+# accounts, and making or emailing a backup (their data is always theirs to take away)
+READ_ONLY_ALLOWED = {"/api/login", "/api/logout", "/api/me/password", "/api/me/contact", "/api/me/name",
+                     "/api/me/logout-all", "/api/compute", "/api/backups", "/api/backups/email", "/api/alerts/read"}
+
 
 # ── HTTP layer ────────────────────────────────────────────────────────────────
 class Handler(BaseHTTPRequestHandler):
@@ -1494,6 +1515,8 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         rel = unquote(path).lstrip("/") or "index.html"
         full = os.path.realpath(os.path.join(FRONTEND_DIR, rel))
+        if not os.path.isfile(full) and os.path.isfile(full + ".html"):     # /welcome → welcome.html
+            full += ".html"
         if not full.startswith(FRONTEND_DIR + os.sep) or not os.path.isfile(full):
             raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
@@ -1686,6 +1709,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._use(tenant)
                 return self._json(HTTPStatus.OK, {"company_name": self._company_public()["name"], "found": True})
 
+            # The price and trial, for the website (no sign-in)
+            if path == "/api/plan" and m == "GET":
+                plan = self.registry.plan()
+                return self._json(HTTPStatus.OK, {k: plan[k] for k in (
+                    "price_per_branch", "trial_days", "annual_months", "signups_open", "sales_phone")})
+            if path == "/api/signup" and m == "POST":
+                return self._signup(self._body())
+
             if path == "/api/health" and m == "GET":
                 return self._json(HTTPStatus.OK, {"status": "ok", "time": now_iso()})
 
@@ -1742,12 +1773,91 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.UNAUTHORIZED, "Please sign in")
             self._viewer = user
             self._note_active()
+            if m in ("POST", "PUT", "DELETE") and path not in READ_ONLY_ALLOWED:
+                self._check_subscription()
             return self._route(m, path, q, user)
         except (ApiError, business.Error) as e:
             self._json(e.status, {"error": e.message})
         except Exception as e:  # pragma: no cover - last-resort guard
             self.log_message("Unhandled error: %r", e)
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error"})
+
+    # ── Subscriptions ──
+    def _subscription(self):
+        return self.registry.subscription(self.company, len(self.store.stations()), today())
+
+    def _check_subscription(self):
+        """A company whose subscription has lapsed (past the grace days) or that the owner paused
+        can still see and download everything, but not save."""
+        sub = self._subscription()
+        if not sub["read_only"]:
+            return
+        if sub["status"] == "suspended":
+            msg = "This company's PetroKenya account is paused, so the app is read-only"
+            msg += (" — call %s." % sub["sales_phone"]) if sub["sales_phone"] else "."
+        else:
+            msg = "Your PetroKenya subscription ended on %s, so the app is read-only. " % sub["ends"]
+            if sub["pay_to"]["shortcode"]:
+                msg += ("Pay KES %s to M-Pesa %s %s%s and it opens again. "
+                        % ("{:,}".format(sub["monthly"]), "paybill" if sub["pay_to"]["type"] == "paybill" else "till",
+                           sub["pay_to"]["shortcode"],
+                           ", account " + sub["pay_to"]["account"] if sub["pay_to"]["type"] == "paybill" else ""))
+            msg += "You can still view and download your records."
+        raise ApiError(HTTPStatus.PAYMENT_REQUIRED, msg)
+
+    def _signup(self, body):
+        """A new company: its name and code, first branch and admin account, on a free trial."""
+        plan = self.registry.plan()
+        if not plan["signups_open"]:
+            raise ApiError(HTTPStatus.FORBIDDEN, "Sign-ups are closed for now" +
+                           (" — call %s to get started" % plan["sales_phone"] if plan["sales_phone"] else ""))
+        if str(body.get("website") or "").strip():            # a box people can't see; robots fill it in
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Sign-up refused")
+        ip = self._client_ip()
+        since = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
+        if self.registry.signups_from(ip, since) >= SIGNUPS_PER_IP_PER_DAY:
+            raise ApiError(HTTPStatus.TOO_MANY_REQUESTS, "Too many sign-ups from this connection today — try tomorrow")
+        # Check everything before anything is made, so a mistake never leaves half a company
+        name = " ".join(str(body.get("company_name") or "").split())
+        code = companies.clean_code(body.get("code") or companies.make_code(name))
+        if self.registry.by_code(code):
+            raise ApiError(HTTPStatus.CONFLICT, "The company code %s is taken — choose another" % code)
+        branch = re.sub(r"\s+", " ", str(body.get("branch") or "")).strip()
+        if not STATION_NAME_RE.match(branch):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Branch name must be 2-60 letters, numbers, spaces or . , ' & ( ) / -")
+        full_name = Auth.clean_name(body.get("full_name"))
+        if not full_name:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Enter your name")
+        email, phone = clean_email(body.get("email")), clean_phone(body.get("phone"))
+        if not email or not phone:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Enter your email and phone number — reminders and password "
+                                                   "reset codes go there")
+        username = str(body.get("username") or "").strip()
+        if not USERNAME_RE.match(username):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Username must be 3-32 letters, numbers, dots, dashes or underscores")
+        check_new_password(body.get("password"), username)
+        company = self.registry.create(code, name, username, trial_ends=companies.add_days(today(), plan["trial_days"]),
+                                       contact_name=full_name, phone=phone, email=email, ip=ip)
+        try:
+            tenant = self.tenants.get(company)
+            tenant.settings.update({"company_name": company["name"], "alert_emails": email, "backup_emails": email})
+            tenant.store.add_station(branch, username)
+            tenant.auth.create(username, body.get("password"), "admin", None, full_name, email, phone)
+            self._use(tenant)
+            token, user = self.auth.login(username, body.get("password"), ip)
+        except Exception:
+            self.tenants.discard(company)
+            raise
+        self._note_active()
+        sub = self._subscription()
+        owners = [e.strip() for e in plan["owner_emails"].replace(";", ",").split(",") if e.strip()]
+        if owners and self.mailer.configured:
+            self.mailer.send(owners, "PetroKenya: new sign-up — %s" % company["name"],
+                             "%s signed up for a free trial.\n\nCompany: %s (code %s)\nBranch: %s\nContact: %s, %s, %s\n"
+                             "Trial ends: %s\n" % (company["name"], company["name"], code, branch, full_name, phone,
+                                                    email, company["trial_ends"]))
+        return self._json(HTTPStatus.CREATED, {"user": user, "company": self._company_public(), "subscription": sub},
+                          {"Set-Cookie": self._session_cookie(token)})
 
     def _send_reset_code(self, username):
         """Send a reset code to the account's own email, else its phone by SMS, else to the admins
@@ -1784,6 +1894,11 @@ class Handler(BaseHTTPRequestHandler):
             self.auth.set_password(user["id"], body.get("new_password"))
             token, _ = self.auth.login(user["username"], body.get("new_password"), self._client_ip())
             return self._json(HTTPStatus.OK, {"ok": True}, {"Set-Cookie": self._session_cookie(token)})
+        if path == "/api/subscription" and m == "GET":
+            sub = self._subscription()
+            if user["role"] != "admin":         # others only need to know whether they can save
+                sub = {k: sub[k] for k in ("status", "read_only", "ends", "days_left", "sales_phone")}
+            return self._json(HTTPStatus.OK, {"subscription": sub})
         if path == "/api/me/logout-all" and m == "POST":
             ended = self.auth.logout_everywhere(user["id"], keep_token=self._session()[1])
             return self._json(HTTPStatus.OK, {"signed_out": ended})

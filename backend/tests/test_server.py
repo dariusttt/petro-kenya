@@ -1657,3 +1657,100 @@ class MultiCompanyTest(ServerCase):
         self.assertTrue(self.acme.backups.list())
         self.assertNotEqual(self.acme.backups.folder, h.backups.folder)
         self.assertTrue(self.acme.backups.folder.startswith(h.registry.data_root))
+
+
+class SignupTest(ServerCase):
+    """A new company signs up on the website, gets a free trial, and is read-only once it lapses."""
+
+    SIGNUP = {"company_name": "Baraka Petroleum Ltd", "branch": "Eldoret Town", "full_name": "Grace Baraka",
+              "phone": "0712 345 678", "email": "grace@baraka.example", "username": "grace",
+              "password": "Baraka-Fuel-2026"}
+
+    def setUp(self):
+        super().setUp()
+        h = self.httpd.RequestHandlerClass
+        for c in h.registry.all():
+            if not c["home"]:
+                h.tenants.discard(c)
+        h.registry.set_plan({"signups_open": True, "price_per_branch": 3000, "trial_days": 30, "grace_days": 7,
+                             "billing_shortcode": "", "billing_type": "paybill", "sales_phone": ""})
+
+    def signup(self, **changes):
+        c = Client(self.base)
+        status, body, _ = c.req("POST", "/api/signup", {**self.SIGNUP, **changes})
+        return c, status, body
+
+    def test_signing_up_makes_a_company_on_a_free_trial(self):
+        anon = Client(self.base)
+        status, page, _ = anon.req("GET", "/welcome")                                   # the website page
+        self.assertEqual(status, 200)
+        self.assertIn("Start your free trial", page)
+        self.assertEqual(anon.req("GET", "/api/plan")[1],
+                         {"price_per_branch": 3000, "trial_days": 30, "annual_months": 10, "signups_open": True,
+                          "sales_phone": ""})
+        self.assertEqual(self.signup(email="")[1], 400)                                # email is needed
+        self.assertEqual(self.signup(password="password")[1], 400)
+        self.assertEqual(self.signup(code="admin")[1], 400)                            # reserved
+        self.assertEqual(self.signup(website="http://spam")[1], 400)                   # the robot trap
+        self.assertEqual(len(self.httpd.RequestHandlerClass.registry.all()), 1)        # nothing half made
+        c, status, body = self.signup()
+        self.assertEqual(status, 201, body)
+        self.assertEqual(body["company"], {"code": "baraka-petroleum", "name": "Baraka Petroleum Ltd", "home": False})
+        sub = body["subscription"]
+        self.assertEqual((sub["status"], sub["days_left"], sub["ends"], sub["monthly"]), ("trial", 30, "2026-11-14", 3000))
+        me = c.req("GET", "/api/me")[1]
+        self.assertEqual((me["user"]["username"], me["user"]["role"], me["user"]["phone"]), ("grace", "admin", "+254712345678"))
+        self.assertEqual(c.req("GET", "/api/stations")[1]["stations"], ["Eldoret Town"])
+        self.assertEqual(c.req("GET", "/api/settings")[1]["settings"]["backup_emails"], "grace@baraka.example")
+        self.assertEqual(self.signup()[1], 409)                                        # code taken
+        # Signing in again later needs the company code
+        again = Client(self.base)
+        self.assertEqual(again.req("POST", "/api/login", {"username": "grace", "password": "Baraka-Fuel-2026"})[0], 401)
+        self.assertEqual(again.req("POST", "/api/login", {"company": "baraka-petroleum", "username": "grace",
+                                                         "password": "Baraka-Fuel-2026"})[0], 200)
+        # A second branch doubles the monthly amount
+        c.req("POST", "/api/stations", {"name": "Iten Road"})
+        self.assertEqual(c.req("GET", "/api/subscription")[1]["subscription"]["monthly"], 6000)
+
+    def test_sign_ups_can_be_closed_and_are_limited_per_connection(self):
+        h = self.httpd.RequestHandlerClass
+        h.registry.set_plan({"signups_open": False, "sales_phone": "0700 000 000"})
+        self.assertIn("0700 000 000", self.signup()[2]["error"])
+        h.registry.set_plan({"signups_open": True})
+        for i in range(3):
+            self.assertEqual(self.signup(company_name="Co %d Fuels" % i, code="co-%d" % i)[1], 201)
+        self.assertEqual(self.signup(company_name="Co 9 Fuels", code="co-9")[1], 429)
+
+    def test_a_lapsed_company_is_read_only_until_it_pays(self):
+        h = self.httpd.RequestHandlerClass
+        h.registry.set_plan({"billing_shortcode": "400200"})
+        c, _, body = self.signup()
+        company = h.registry.by_code("baraka-petroleum")
+        day = {**SAMPLE, "station": "Eldoret Town"}
+        self.assertEqual(c.req("POST", "/api/records", day)[0], 201)
+        # Trial over 3 days ago: still works (grace days), with the status saying so
+        h.registry.update(company["id"], trial_ends="2026-10-12")
+        sub = c.req("GET", "/api/subscription")[1]["subscription"]
+        self.assertEqual((sub["status"], sub["days_left"], sub["grace_until"], sub["read_only"]),
+                         ("overdue", -3, "2026-10-19", False))
+        self.assertEqual(c.req("POST", "/api/records", day)[0], 200)
+        # Past the grace days: read-only
+        h.registry.update(company["id"], trial_ends="2026-10-01")
+        status, res, _ = c.req("POST", "/api/records", day)
+        self.assertEqual(status, 402)
+        self.assertIn("paybill 400200, account baraka-petroleum", res["error"])
+        self.assertEqual(c.req("GET", "/api/records")[0], 200)                         # still readable
+        self.assertEqual(c.req("POST", "/api/backups")[0], 201)                        # and can take its data
+        self.assertEqual(c.req("POST", "/api/me/contact", {"email": "g@baraka.example", "phone": ""})[0], 200)
+        staff_view = c.req("GET", "/api/subscription")[1]["subscription"]
+        self.assertEqual(staff_view["status"], "locked")
+        # Paid: works again
+        h.registry.update(company["id"], paid_until="2026-11-30")
+        self.assertEqual(c.req("POST", "/api/records", day)[0], 200)
+        self.assertEqual(c.req("GET", "/api/subscription")[1]["subscription"]["status"], "active")
+        # Paused by the owner
+        h.registry.update(company["id"], suspended_at="2026-10-15T00:00:00Z")
+        self.assertIn("paused", c.req("POST", "/api/records", day)[1]["error"])
+        # The home company is never limited
+        self.assertEqual(self.admin.req("GET", "/api/subscription")[1]["subscription"]["status"], "free")
+        self.assertEqual(self.admin.req("POST", "/api/records", SAMPLE)[0], 201)

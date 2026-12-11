@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
+<title>Terms of service — PetroKenya</title>
+<meta name="theme-color" content="#080c08">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css?v=34">
+<link rel="stylesheet" href="css/site.css?v=34">
+</head>
+<body class="site">
+<header class="site-top">
+  <a class="logo" href="/welcome.html" style="text-decoration:none">
+    <div class="logo-mark">⛽</div>
+    <div class="logo-text"><h1 translate="no">Petro<span>Kenya</span></h1><small>STATION MANAGEMENT SYSTEM</small></div>
+  </a>
+  <a class="btn btn-o btn-sm" href="/">Sign in</a>
+</header>
+<main class="site-main doc">
+  <h2>Terms of service</h2>
+  <p class="when">Last updated: December 2026</p>
+  <p>These terms are between PetroKenya ("we") and the company that signs up ("you"). By signing up or using
+    PetroKenya you agree to them.</p>
+
+  <h3>1. The service</h3>
+  <p>PetroKenya is an online app for running fuel stations: daily sales, pump and tank readings, payments,
+    credit customers, alerts, reports and backups. We provide it as it is and improve it over time.</p>
+
+  <h3>2. Free trial</h3>
+  <p>A new company gets a free trial for the number of days shown when signing up. Nothing is charged during the
+    trial. When it ends, the app keeps working for a few grace days; after that it becomes read-only until you pay.</p>
+
+  <h3>3. Price and payment</h3>
+  <ul>
+    <li>The price is per branch, per month, paid in advance by M-Pesa to the paybill shown in the app under
+      Account → Subscription, with your company code as the account number.</li>
+    <li>Each payment adds time from the end of what is already paid. A year paid at once costs less, as shown in the app.</li>
+    <li>We may change the price with at least 30 days' notice in the app or by email. Time already paid for is not affected.</li>
+    <li>Payments are not refunded, but you never pay for time you didn't choose to buy.</li>
+  </ul>
+
+  <h3>4. If you don't pay</h3>
+  <p>After the grace days the app becomes read-only: you and your staff can still sign in, see and download your
+    records, but not save new ones. Paying opens it again. If an account stays unpaid for 90 days we may close it
+    and delete its data, after telling you by email at least 14 days before.</p>
+
+  <h3>5. Your data is yours</h3>
+  <ul>
+    <li>Everything you enter belongs to you. You can download it at any time (CSV exports and full backups),
+      including while the account is read-only.</li>
+    <li>We use it only to provide the service to you, as described in the <a href="/privacy.html">Privacy notice</a>.
+      We never sell it.</li>
+    <li>Each company's records are kept in a separate database that no other company can see.</li>
+  </ul>
+
+  <h3>6. Your responsibilities</h3>
+  <ul>
+    <li>Keep passwords private, give each person their own account, and remove people who leave.</li>
+    <li>Check the figures you enter. PetroKenya's calculations (shortages, VAT, eTIMS figures) are aids for
+      running the station; your accountant and your filings with KRA remain your responsibility.</li>
+    <li>Use the service lawfully and only for your own business.</li>
+  </ul>
+
+  <h3>7. Availability and backups</h3>
+  <p>We aim to keep PetroKenya available at all times and make a backup of every company each night, but
+    we cannot promise it will never be interrupted. The app keeps working on the phone without internet and sends
+    saved days when it reconnects.</p>
+
+  <h3>8. Limit of responsibility</h3>
+  <p>As far as the law allows, our total responsibility to you for any claim is limited to what you paid us in the
+    three months before it. We are not responsible for losses at your station, or for decisions made on figures
+    that were entered wrongly.</p>
+
+  <h3>9. Stopping</h3>
+  <p>You can stop at any time by not renewing; download your records first. We can end the service for an
+    account that breaks these terms, after warning you where possible.</p>
+
+  <h3>10. Law</h3>
+  <p>These terms are governed by the laws of Kenya.</p>
+
+  <h3>Contact</h3>
+  <p>Questions about these terms: <span class="js-contact">use the contact number on the PetroKenya website</span>.</p>
+</main>
+<footer class="site-foot">
+  <span>© <span id="year"></span> PetroKenya</span> ·
+  <a href="/welcome.html">Home</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a> · <a href="/">Sign in</a>
+</footer>
+<script>
+document.getElementById('year').textContent = new Date().getFullYear();
+// The contact number comes from the service's settings
+fetch('/api/plan').then(r => r.json()).then(p => {
+  document.querySelectorAll('.js-contact').forEach(e => {
+    e.textContent = p.sales_phone ? 'call or WhatsApp ' + p.sales_phone : 'use the contact number on the PetroKenya website';
+  });
+}).catch(() => {});
+</script>
+</body>
+</html>
