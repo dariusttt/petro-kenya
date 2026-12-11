@@ -20,9 +20,16 @@ Environment
                           mail account for alert emails (recipients are set in the app)
     PK_TRUST_PROXY=1      read the visitor's address from X-Forwarded-For; set ONLY behind
                           a proxy you control (e.g. Render), never when serving directly
+    PK_PLATFORM_DB        the list of companies (default: platform.sqlite3 next to PK_DB)
+    PK_COMPANIES_DIR      other companies' databases, photos and backups (default: "companies" next to PK_DB)
+    PK_HOME_COMPANY_CODE  the home company's code, used only the first time (default: made from its name)
+
+Companies: one server runs many companies, each with its own database (see companies.py).
+The home company keeps PK_DB; people sign in to it with or without its code. Everyone else
+signs in with their company's code, and the session cookie carries it ("<code>.<token>").
 
 API (all JSON; everything except /api/health and /api/login needs a signed-in session)
-    POST   /api/login  /api/logout       GET /api/me     POST /api/me/password
+    POST   /api/login {company, username, password}  /api/logout   GET /api/me (user and company)   POST /api/me/password
     GET|POST /api/stations   PUT /api/stations/<name> {name} (rename)   DELETE /api/stations/<name> (only unused)   POST /api/compute
     GET    /api/records?station=&date=&from=&to=&limit=
     POST   /api/records                  (upserts on report_date + station)
@@ -30,11 +37,11 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/records/<id>/history     every saved version and what changed
     GET    /api/bin   POST /api/bin/<id>/restore   DELETE /api/bin/<id>   (admin)
     POST   /api/me/logout-all            POST /api/users/<id>/logout   (admin)
-    POST   /api/password/forgot {username}    POST /api/password/reset {username, code, new_password}
+    POST   /api/password/forgot {company, username}    POST /api/password/reset {company, username, code, new_password}
     POST   /api/me/contact {email, phone}     PUT /api/users/<id>/contact   (admin)
     GET    /api/mpesa/payments?station=&date=   GET /api/mpesa/status (admin)   POST /api/mpesa/simulate (admin, sandbox)
     PUT    /api/stations/<name>/mpesa {shortcode, type}   POST /api/stations/<name>/mpesa/register   (admin)
-    POST   /api/c2b/<secret>/confirm|validate   (Safaricom reports payments here; no sign-in)
+    POST   /api/c2b/[<company code>/]<secret>/confirm|validate   (Safaricom reports payments here; no sign-in)
     POST   /api/records/<id>/approve     (manager of the branch, admin)
     POST   /api/records/<id>/reopen      (admin)
     GET    /api/records/previous?station=&date=     latest saved day before a date
@@ -50,7 +57,7 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     GET    /api/credit/received?station=&date=   (credit customers' payments at the station that day)
     GET    /api/credit/unpaid?station=           (credit invoices not yet paid, oldest first)
     GET|PUT /api/roster?station= {assignments: {p1: name…}}   (who works which pump; PUT: manager, admin)
-    GET    /api/branding   (no sign-in: the company name)   company_name is set with PUT /api/settings (admin)
+    GET    /api/branding?company=   (no sign-in: the company name; found: false for an unknown code)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
     GET    /api/analytics?station=       GET /api/export.csv?station=
@@ -84,6 +91,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
 import business
+import companies
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
 FRONTEND_DIR = os.path.realpath(os.path.join(BACKEND_DIR, "..", "frontend"))
@@ -1282,12 +1290,77 @@ class Auth:
                 self.store.conn.commit()
 
 
+# ── Companies: each one's own database and helpers ────────────────────────────
+# What a request works on once it knows which company it's for. The mailer and SMS sender
+# are shared by every company (the server's own email and SMS accounts).
+TENANT_PARTS = ("store", "auth", "settings", "alerts", "credit", "uploads", "mpesa", "backups")
+
+
+class Tenant:
+    """One company's open database and the helpers that work on it."""
+
+    def __init__(self, company, db_path, uploads_dir, backups_dir, mailer, sms):
+        self.company = company
+        self.store = Store(db_path)
+        self.auth = Auth(self.store)
+        self.settings = business.Settings(self.store)
+        self.mailer, self.sms = mailer, sms
+        self.alerts = business.Alerts(self.store, self.settings, mailer)
+        self.credit = business.Credit(self.store)
+        self.uploads = business.Uploads(self.store, uploads_dir)
+        self.mpesa = business.Mpesa(self.store)
+        # Safaricom reports another company's payments to /api/c2b/<company code>/<secret>/…
+        self.mpesa.hook_prefix = "" if company["home"] else company["code"] + "/"
+        self.backups = business.Backups(self.store, self.settings, mailer, uploads_dir, backups_dir)
+
+
+class Tenants:
+    """Opens each company's database the first time it's needed and keeps it open."""
+
+    def __init__(self, registry, home_paths, mailer, sms):
+        self.registry = registry
+        self.home_paths = home_paths          # (database, uploads, backups) of the home company
+        self.mailer, self.sms = mailer, sms
+        self.lock = threading.Lock()
+        self.open = {}                        # company id -> Tenant
+
+    def get(self, company):
+        with self.lock:
+            tenant = self.open.get(company["id"])
+            if tenant is None:
+                if company["home"]:
+                    paths = self.home_paths
+                else:
+                    folder = self.registry.folder(company)
+                    paths = (os.path.join(folder, "petrokenya.sqlite3"), os.path.join(folder, "uploads"),
+                             os.path.join(folder, "backups"))
+                tenant = self.open[company["id"]] = Tenant(company, *paths, self.mailer, self.sms)
+            else:
+                tenant.company = company          # the latest details (name, subscription)
+            return tenant
+
+    def home(self):
+        return self.get(self.registry.home())
+
+    def by_code(self, code):
+        company = self.registry.by_code(code)
+        return self.get(company) if company else None
+
+    def each(self):
+        for company in self.registry.all():
+            yield self.get(company)
+
+
 # ── HTTP layer ────────────────────────────────────────────────────────────────
 class Handler(BaseHTTPRequestHandler):
     server_version = "PetroKenya/2.0"
     store = None  # set in make_server()
     auth = None
     settings = mailer = alerts = credit = uploads = None
+    registry = tenants = None   # the list of companies, and their open databases
+    company = None              # the company this request is for (the home company until known)
+    code_fails = {}             # ip -> [wrong company codes, first one's time]
+    active_noted = {}           # company id -> when its last activity was written down
 
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
@@ -1361,6 +1434,55 @@ class Handler(BaseHTTPRequestHandler):
             if k == COOKIE:
                 return v
         return None
+
+    def _session(self):
+        """(company, token) from the session cookie, which reads "<company code>.<token>". Sign-ins
+        from before there were companies carry the token alone and belong to the home company."""
+        raw = self._token()
+        if not raw:
+            return None, None
+        code, dot, token = raw.partition(".")
+        if not dot:
+            return self.tenants.home(), raw
+        tenant = self.tenants.by_code(code)
+        return (tenant, token) if tenant else (None, None)
+
+    def _session_cookie(self, token):
+        return self._cookie("%s.%s" % (self.company["code"], token), SESSION_DAYS * 86400)
+
+    def _use(self, tenant):
+        """Work on this company's data for the rest of the request. The home company's helpers
+        are the class's own, so the instance only overrides them for other companies."""
+        for part in TENANT_PARTS:
+            if tenant.company["home"]:
+                self.__dict__.pop(part, None)
+            else:
+                setattr(self, part, getattr(tenant, part))
+        self.company = tenant.company
+
+    def _tenant_for_code(self, code):
+        """The company someone named when signing in. No code means the home company."""
+        if not str(code or "").strip():
+            return self.tenants.home()
+        ip = self._client_ip()
+        if Auth._over(self.code_fails, ip, LOGIN_MAX_FAILS):
+            raise ApiError(HTTPStatus.TOO_MANY_REQUESTS, "Too many failed attempts — try again in 15 minutes")
+        tenant = self.tenants.by_code(code)
+        if not tenant:
+            self.code_fails.setdefault(ip, [0, time.time()])[0] += 1
+            raise ApiError(HTTPStatus.UNAUTHORIZED, "Unknown company code — check it with your administrator")
+        return tenant
+
+    def _company_public(self):
+        c = self.company
+        return {"code": c["code"], "name": self.settings.all()["company_name"] or c["name"], "home": bool(c["home"])}
+
+    def _note_active(self):
+        """Write down when each company last used the app (at most every 10 minutes)."""
+        cid, now = self.company["id"], time.time()
+        if now - self.active_noted.get(cid, 0) > 600:
+            self.active_noted[cid] = now
+            self.registry.update(cid, last_active_at=companies.now_iso())
 
     def _cookie(self, token, max_age):
         attrs = ["%s=%s" % (COOKIE, token), "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=%d" % max_age]
@@ -1546,6 +1668,7 @@ class Handler(BaseHTTPRequestHandler):
         q = {k: v[-1] for k, v in parse_qs(url.query).items()}
         m = self.command
         self._viewer = None
+        self._use(self.tenants.home())
         try:
             if not path.startswith("/api"):
                 if m not in ("GET", "HEAD"):
@@ -1553,24 +1676,39 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static(path)
 
             # The company's name, for the top of the app and the sign-in screen (before signing in)
+            # ?company=<code> asks for another company's; an unknown code answers found: false
             if path == "/api/branding" and m == "GET":
-                return self._json(HTTPStatus.OK, {"company_name": self.settings.all()["company_name"]})
+                if not q.get("company"):
+                    return self._json(HTTPStatus.OK, {"company_name": self.settings.all()["company_name"]})
+                tenant = self.tenants.by_code(q["company"])
+                if not tenant:
+                    return self._json(HTTPStatus.OK, {"company_name": "", "found": False})
+                self._use(tenant)
+                return self._json(HTTPStatus.OK, {"company_name": self._company_public()["name"], "found": True})
 
             if path == "/api/health" and m == "GET":
                 return self._json(HTTPStatus.OK, {"status": "ok", "time": now_iso()})
 
             if path == "/api/login" and m == "POST":
                 body = self._body()
+                self._use(self._tenant_for_code(body.get("company")))
                 token, user = self.auth.login(body.get("username"), body.get("password"), self._client_ip())
-                return self._json(HTTPStatus.OK, {"user": user},
-                                  {"Set-Cookie": self._cookie(token, SESSION_DAYS * 86400)})
+                self._note_active()
+                return self._json(HTTPStatus.OK, {"user": user, "company": self._company_public()},
+                                  {"Set-Cookie": self._session_cookie(token)})
 
             # Safaricom reports each payment here; the secret in the address is the only proof it's them
-            mm = re.fullmatch(r"/api/c2b/([0-9A-Za-z_-]{16,128})/(confirm|validate)", path)
+            # (another company's payments come to /api/c2b/<company code>/<secret>/…)
+            mm = re.fullmatch(r"/api/c2b/(?:([a-z0-9-]{3,20})/)?([0-9A-Za-z_-]{16,128})/(confirm|validate)", path)
             if mm and m == "POST":
-                if not hmac.compare_digest(mm.group(1), self.mpesa.callback_secret()):
+                if mm.group(1):
+                    tenant = self.tenants.by_code(mm.group(1))
+                    if not tenant or tenant.company["home"]:
+                        raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
+                    self._use(tenant)
+                if not hmac.compare_digest(mm.group(2), self.mpesa.callback_secret()):
                     raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
-                if mm.group(2) == "confirm":
+                if mm.group(3) == "confirm":
                     try:
                         payload = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), MAX_BODY)) or b"{}")
                         stored = self.mpesa.record(payload, now_iso())
@@ -1581,21 +1719,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, {"ResultCode": 0, "ResultDesc": "Accepted"})
 
             if path == "/api/password/forgot" and m == "POST":
-                return self._json(HTTPStatus.OK, self._send_reset_code(self._body().get("username")))
+                body = self._body()
+                self._use(self._tenant_for_code(body.get("company")))
+                return self._json(HTTPStatus.OK, self._send_reset_code(body.get("username")))
             if path == "/api/password/reset" and m == "POST":
                 body = self._body()
+                self._use(self._tenant_for_code(body.get("company")))
                 self.auth.finish_reset(body.get("username"), body.get("code"), body.get("new_password"),
                                        self._client_ip())
                 return self._json(HTTPStatus.OK, {"ok": True})
 
+            tenant, token = self._session()
+            if tenant:
+                self._use(tenant)
             if path == "/api/logout" and m == "POST":
-                self.auth.logout(self._token())
+                if tenant:
+                    self.auth.logout(token)
                 return self._json(HTTPStatus.OK, {"ok": True}, {"Set-Cookie": self._cookie("", 0)})
 
-            user = self.auth.user_for(self._token())
+            user = self.auth.user_for(token) if tenant else None
             if not user:
                 raise ApiError(HTTPStatus.UNAUTHORIZED, "Please sign in")
             self._viewer = user
+            self._note_active()
             return self._route(m, path, q, user)
         except (ApiError, business.Error) as e:
             self._json(e.status, {"error": e.message})
@@ -1629,7 +1775,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, m, path, q, user):
         if path == "/api/me" and m == "GET":
-            return self._json(HTTPStatus.OK, {"user": user})
+            return self._json(HTTPStatus.OK, {"user": user, "company": self._company_public()})
         if path == "/api/me/password" and m == "POST":
             body = self._body()
             row = self.auth.find(user["username"])
@@ -1637,10 +1783,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Current password is wrong")
             self.auth.set_password(user["id"], body.get("new_password"))
             token, _ = self.auth.login(user["username"], body.get("new_password"), self._client_ip())
-            return self._json(HTTPStatus.OK, {"ok": True},
-                              {"Set-Cookie": self._cookie(token, SESSION_DAYS * 86400)})
+            return self._json(HTTPStatus.OK, {"ok": True}, {"Set-Cookie": self._session_cookie(token)})
         if path == "/api/me/logout-all" and m == "POST":
-            ended = self.auth.logout_everywhere(user["id"], keep_token=self._token())
+            ended = self.auth.logout_everywhere(user["id"], keep_token=self._session()[1])
             return self._json(HTTPStatus.OK, {"signed_out": ended})
         # ── M-Pesa ──
         if path == "/api/mpesa/payments" and m == "GET":
@@ -1964,8 +2109,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(HTTPStatus.OK, {"settings": self.settings.all(),
                                                   "email_configured": self.mailer.configured})
             if m == "PUT":
-                return self._json(HTTPStatus.OK, {"settings": self.settings.update(self._body()),
-                                                  "email_configured": self.mailer.configured})
+                settings = self.settings.update(self._body())
+                if settings["company_name"] and settings["company_name"] != self.company["name"]:
+                    self.registry.update(self.company["id"], name=settings["company_name"])
+                return self._json(HTTPStatus.OK, {"settings": settings, "email_configured": self.mailer.configured})
         if path == "/api/settings/test-email" and m == "POST":
             self._require_admin(user)
             to = [e.strip() for e in self.settings.all()["alert_emails"].split(",") if e.strip()]
@@ -2092,16 +2239,34 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = _dispatch
 
 
-def start_overdue_checks(handler, every=1800):
-    """Credit invoices become overdue with the passing of days, not only when something is saved."""
+def run_company_jobs(tenants, overdue=True):
+    """For every company: the nightly backup when it's due and, when asked, the overdue-invoice
+    check (credit invoices become overdue with the passing of days, not only when something is saved)."""
+    for tenant in tenants.each():
+        code = tenant.company["code"]
+        try:
+            tenant.backups.run_due()
+        except Exception as e:  # pragma: no cover - one company's failure mustn't stop the others
+            sys.stderr.write("Backup failed for %s: %r\n" % (code, e))
+        if overdue:
+            try:
+                tenant.alerts.sync_overdue(tenant.credit, now_iso(), today())
+            except Exception as e:  # pragma: no cover
+                sys.stderr.write("Overdue check failed for %s: %r\n" % (code, e))
+
+
+def start_background_jobs(handler, every=600):
+    """Backups are checked every 10 minutes, overdue invoices every 30."""
     def loop():
+        n = 0
         while True:
             try:
-                handler.alerts.sync_overdue(handler.credit, now_iso(), today())
-            except Exception as e:  # pragma: no cover - keep checking
-                sys.stderr.write("Overdue check failed: %r\n" % e)
+                run_company_jobs(handler.tenants, overdue=n % 3 == 0)
+            except Exception as e:  # pragma: no cover - keep the schedule alive
+                sys.stderr.write("Background jobs failed: %r\n" % e)
+            n += 1
             time.sleep(every)
-    threading.Thread(target=loop, daemon=True, name="overdue").start()
+    threading.Thread(target=loop, daemon=True, name="jobs").start()
 
 
 def stamp_operator(rec, existing, user):
@@ -2149,19 +2314,42 @@ def data_dirs(db_path):
             os.environ.get("PK_BACKUPS") or os.path.join(here, "backups"))
 
 
+def home_company_name(db_path):
+    """The company name saved in a database from before there were companies, if any."""
+    if not os.path.isfile(db_path):
+        return ""
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute("SELECT value FROM settings WHERE key = 'company_name'").fetchone()
+        finally:
+            conn.close()
+        return json.loads(row[0]) if row else ""
+    except (sqlite3.Error, ValueError):
+        return ""
+
+
+def open_companies(db_path=DB_PATH):
+    """The list of companies (platform.sqlite3 next to the main database) and their databases.
+    The first time, the existing database becomes the home company."""
+    here = os.path.dirname(os.path.abspath(db_path))
+    registry = companies.Companies(os.environ.get("PK_PLATFORM_DB") or os.path.join(here, "platform.sqlite3"),
+                                   os.environ.get("PK_COMPANIES_DIR") or os.path.join(here, "companies"))
+    if not registry.home():
+        name = home_company_name(db_path)
+        registry.add_home(os.environ.get("PK_HOME_COMPANY_CODE") or companies.make_code(name), name)
+    return registry, Tenants(registry, (db_path,) + data_dirs(db_path), business.Mailer(), business.Sms())
+
+
 def make_server(host=HOST, port=PORT, db_path=DB_PATH, bootstrap=True):
-    store = Store(db_path)
-    auth = Auth(store)
+    registry, tenants = open_companies(db_path)
+    home = tenants.home()
     if bootstrap:
-        bootstrap_admin(auth)
-    settings = business.Settings(store)
-    mailer = business.Mailer()
-    uploads_dir, backups_dir = data_dirs(db_path)
-    handler = type("BoundHandler", (Handler,), {
-        "store": store, "auth": auth, "settings": settings, "mailer": mailer,
-        "alerts": business.Alerts(store, settings, mailer), "credit": business.Credit(store),
-        "uploads": business.Uploads(store, uploads_dir), "sms": business.Sms(), "mpesa": business.Mpesa(store),
-        "backups": business.Backups(store, settings, mailer, uploads_dir, backups_dir)})
+        bootstrap_admin(home.auth)
+    parts = {part: getattr(home, part) for part in TENANT_PARTS}
+    handler = type("BoundHandler", (Handler,), dict(parts, mailer=tenants.mailer, sms=tenants.sms,
+                                                    registry=registry, tenants=tenants, company=home.company,
+                                                    code_fails={}, active_noted={}))
     return ThreadingHTTPServer((host, port), handler)
 
 
@@ -2170,16 +2358,33 @@ def cli(argv):
     reset-password NAME
     add-branch "BRANCH NAME"
     backup                 (writes a backup zip into the backups folder now)
-    restore BACKUP.zip     (stop the app first; the current database is kept as a copy)"""
+    restore BACKUP.zip     (stop the app first; the current database is kept as a copy)
+    list-companies
+Add --company CODE to work on another company (the home company otherwise)."""
+    code = None
+    if "--company" in argv:
+        i = argv.index("--company")
+        code = argv[i + 1] if i + 1 < len(argv) else ""
+        argv = argv[:i] + argv[i + 2:]
+    registry, tenants = open_companies(DB_PATH)
+    tenant = tenants.by_code(code) if code else tenants.home()
+    if not tenant:
+        sys.exit("No company with the code %s (see list-companies)" % code)
+    db_path, uploads_dir, backups_dir = (tenants.home_paths if tenant.company["home"] else
+                                         (tenant.store.path, tenant.uploads.folder, tenant.backups.folder))
+    if argv and argv[0] == "list-companies":
+        for c in registry.all():
+            print("%-20s %s%s" % (c["code"], c["name"], "  (home)" if c["home"] else ""))
+        return
     if argv and argv[0] == "restore":
         if len(argv) != 2:
             sys.exit(cli.__doc__)
-        uploads_dir, backups_dir = data_dirs(DB_PATH)
+        tenant.store.conn.close()
         try:
-            done = business.restore(argv[1], DB_PATH, uploads_dir, backups_dir)
+            done = business.restore(argv[1], db_path, uploads_dir, backups_dir)
         except business.Error as e:
             sys.exit("Error: " + e.message)
-        print("Restored %d days and %d photos into %s" % (done["days"], done["photos"], DB_PATH))
+        print("Restored %d days and %d photos into %s" % (done["days"], done["photos"], db_path))
         if done["saved_current_as"]:
             print("The database it replaced was saved as %s" % done["saved_current_as"])
         return
@@ -2187,18 +2392,15 @@ def cli(argv):
         if len(argv) != 2:
             sys.exit(cli.__doc__)
         try:
-            print("Added branch %s" % Store(DB_PATH).add_station(argv[1], "command line"))
+            print("Added branch %s" % tenant.store.add_station(argv[1], "command line"))
         except ApiError as e:
             sys.exit("Error: " + e.message)
         return
     if argv and argv[0] == "backup":
-        httpd = make_server(port=0, bootstrap=False)
-        made = httpd.RequestHandlerClass.backups.create(by="command line")
-        httpd.server_close()
-        print("Backup written: %s (%d KB)" % (os.path.join(data_dirs(DB_PATH)[1], made["name"]), made["size"] // 1024))
+        made = tenant.backups.create(by="command line")
+        print("Backup written: %s (%d KB)" % (os.path.join(backups_dir, made["name"]), made["size"] // 1024))
         return
-    store = Store(DB_PATH)
-    auth = Auth(store)
+    auth = tenant.auth
     cmd, name, opts = argv[0], argv[1] if len(argv) > 1 else None, argv[2:]
     if not name:
         sys.exit(cli.__doc__)
@@ -2225,12 +2427,13 @@ def main():
     if len(sys.argv) > 1:
         return cli(sys.argv[1:])
     httpd = make_server()
-    httpd.RequestHandlerClass.backups.start()      # nightly backups (and backup emails)
-    start_overdue_checks(httpd.RequestHandlerClass)
+    start_background_jobs(httpd.RequestHandlerClass)   # nightly backups, overdue invoices
+    registry = httpd.RequestHandlerClass.registry
     host, port = httpd.server_address[:2]
     shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host
     print(f"⛽ PetroKenya running at http://{shown}:{port}")
     print(f"   Database: {httpd.RequestHandlerClass.store.path}")
+    print(f"   Companies: {len(registry.all())} (list kept in {registry.path})")
     print("   Press Ctrl+C to stop.")
     try:
         httpd.serve_forever()

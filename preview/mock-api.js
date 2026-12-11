@@ -491,19 +491,33 @@
   }
 
   // ── Router ──────────────────────────────────────────────────────────────────
+  // The preview is one company; its code is what a phone would remember after signing in
+  const COMPANY_CODE = 'demo-fuels';
+  const companyPublic = db => ({ code: COMPANY_CODE, name: db.settings.company_name || '', home: true });
+  const checkCompany = code => {
+    const c = String(code || '').trim().toLowerCase();
+    if (c && c !== COMPANY_CODE) fail(401, 'Unknown company code — check it with your administrator');
+  };
+
   function handle(method, path, q, body) {
     const db = load();
     if (path === '/api/health') return { status: 'ok' };
     if (path === '/api/login' && method === 'POST') {
+      checkCompany(body.company);
       const u = db.users.find(x => x.username.toLowerCase() === String(body.username || '').trim().toLowerCase());
       if (!u || u.password !== body.password) fail(401, 'Wrong username or password');
       setSession(u.id);
-      return { user: publicUser(u) };
+      return { user: publicUser(u), company: companyPublic(db) };
     }
     if (path === '/api/logout') { setSession(null); return { ok: true }; }
-    if (path === '/api/branding') return { company_name: db.settings.company_name || '' };
+    if (path === '/api/branding') {
+      if (!q.company) return { company_name: db.settings.company_name || '' };
+      return String(q.company).toLowerCase() === COMPANY_CODE ? { company_name: db.settings.company_name || '', found: true }
+        : { company_name: '', found: false };
+    }
     // Forgotten password: the preview can't send email or SMS, so it shows the code on screen
     if (path === '/api/password/forgot' && method === 'POST') {
+      checkCompany(body.company);
       const u = db.users.find(x => x.username.toLowerCase() === String(body.username || '').trim().toLowerCase());
       const code = String(Math.floor(100000 + Math.random() * 900000));
       if (u) { db.resets = db.resets || {}; db.resets[u.id] = { code, until: Date.now() + 15 * 60e3, tries: 0 }; }
@@ -511,6 +525,7 @@
         preview_code: u ? code : undefined };
     }
     if (path === '/api/password/reset' && method === 'POST') {
+      checkCompany(body.company);
       const u = db.users.find(x => x.username.toLowerCase() === String(body.username || '').trim().toLowerCase());
       const r = u && (db.resets || {})[u.id];
       if (!r || r.until < Date.now() || r.tries >= 5 || r.code !== String(body.code || '').trim()) {
@@ -527,7 +542,7 @@
     const pu = publicUser(user);
     let m;
 
-    if (path === '/api/me') return { user: pu };
+    if (path === '/api/me') return { user: pu, company: companyPublic(db) };
     if (path === '/api/me/contact') { user.email = String(body.email || '').trim() || null; user.phone = String(body.phone || '').trim() || null; return { user: publicUser(user) }; }
     if (path === '/api/me/name') { user.full_name = String(body.full_name || '').trim().slice(0, 60) || null; return { user: publicUser(user) }; }
     if (path === '/api/me/password') {

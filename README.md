@@ -22,6 +22,7 @@ frontend/                 the app people open on their phone or computer
 backend/
   server.py               web server + JSON API + SQLite + accounts (Python stdlib only)
   business.py             credit accounts, alerts and email, monthly reports, photo uploads
+  companies.py            the list of customer companies (each has its own database)
   tests/test_server.py    API tests
 render.yaml, Procfile     hosting config (Render / Railway / Heroku-style hosts)
 ```
@@ -188,6 +189,27 @@ replaces what's there now.
 3. It opens full-screen from its own icon. Without internet it still opens, shows the
    records from the last sync, and keeps new saves on the phone until it reconnects.
 
+## Many companies on one server
+
+PetroKenya can serve many fuel-station companies from one server. **Each company has its
+own database, receipt photos and backups**, in its own folder, so no company can see
+another's records, users or settings.
+
+- **The home company** is the one the server was first set up for. It keeps the original
+  database (`PK_DB`) and its people can sign in without typing a company code.
+- **Every other company** signs in with its **company code** (e.g. `kimutai-petroleum`) as well
+  as username and password. The phone remembers the code after the first sign-in, and the
+  admin sees it under 👤 Account → 🏢 Company.
+- **Usernames are per company:** two companies can each have a user called `admin`.
+- **Where it's kept:** the list of companies is `platform.sqlite3` next to the main database;
+  other companies' folders are under `companies/` next to it (`PK_PLATFORM_DB` and
+  `PK_COMPANIES_DIR` change these).
+- **Command line:** add `--company CODE` to any command (`create-user`, `reset-password`,
+  `add-branch`, `backup`, `restore`) to work on that company; `list-companies` lists them.
+- **Nightly backups and overdue-invoice checks** run for every company.
+- **M-Pesa:** Safaricom reports each company's payments to its own address
+  (`/api/c2b/<company code>/<secret>/…`).
+
 ## Accounts & permissions
 
 | Role | Can do |
@@ -341,8 +363,8 @@ profit, VAT, dip and pump variances — whenever a record is saved.
 
 | Method | Path | Description |
 |--------|------|-------------|
-| POST | `/api/login`, `/api/logout` | Sign in / out |
-| GET | `/api/me` · POST `/api/me/password` | Current user · change own password |
+| POST | `/api/login` `{company, username, password}`, `/api/logout` | Sign in / out (no company code = the home company) |
+| GET | `/api/me` · POST `/api/me/password` | Current user and company · change own password |
 | GET | `/api/stations` | Branches this user may use |
 | POST | `/api/compute` | Compute figures without saving |
 | GET | `/api/records?station=&date=&from=&to=&limit=` | List records |

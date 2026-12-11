@@ -6,6 +6,7 @@
 import http.client
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -1550,3 +1551,109 @@ class PumpRosterTest(ServerCase):
         self.admin.req("PUT", "/api/stations/Moiben%20Branch", {"name": "Moiben Town Branch"})
         self.assertEqual(self.admin.req("GET", "/api/roster?station=Moiben%20Town%20Branch")[1]["assignments"]["p1"], "Mary")
         self.admin.req("PUT", "/api/stations/Moiben%20Town%20Branch", {"name": "Moiben Branch"})
+
+
+class MultiCompanyTest(ServerCase):
+    """Each company has its own private data; people pick theirs with the company code."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        h = cls.httpd.RequestHandlerClass
+        company = h.registry.create("acme-fuels", "Acme Fuels", "test")
+        cls.acme = h.tenants.get(company)
+        cls.acme.store.add_station("Acme Main", "test")
+        cls.acme.auth.create("boss", "acme-password-1", "admin")          # same username as the home company's
+        cls.acme.auth.create("acmestaff", PASSWORD, "staff", "Acme Main")
+
+    def acme_login(self, username="boss", password="acme-password-1", company="ACME-fuels"):
+        c = Client(self.base)
+        status, body, _ = c.req("POST", "/api/login", {"company": company, "username": username, "password": password})
+        return c, status, body
+
+    def test_companies_see_only_their_own_data(self):
+        acme, status, body = self.acme_login()
+        self.assertEqual((status, body["company"]["code"], body["company"]["home"]), (200, "acme-fuels", False))
+        self.assertEqual(acme.req("GET", "/api/me")[1]["company"]["code"], "acme-fuels")
+        self.assertEqual(acme.req("GET", "/api/stations")[1]["stations"], ["Acme Main"])
+        self.assertEqual(self.admin.req("GET", "/api/me")[1]["company"]["home"], True)
+        self.assertNotIn("Acme Main", self.admin.req("GET", "/api/stations")[1]["stations"])
+        # A day saved by Acme stays in Acme's database
+        status, res, _ = acme.req("POST", "/api/records", {**SAMPLE, "station": "Acme Main"})
+        self.assertEqual(status, 201, res)
+        self.assertEqual(len(acme.req("GET", "/api/records")[1]["records"]), 1)
+        self.assertEqual(self.admin.req("GET", "/api/records")[1]["records"], [])
+        self.assertEqual(acme.req("POST", "/api/records", SAMPLE)[0], 400)            # the home company's branch
+        # Users are separate too
+        self.assertEqual(sorted(u["username"] for u in acme.req("GET", "/api/users")[1]["users"]), ["acmestaff", "boss"])
+        self.assertEqual(self.acme_login(password=PASSWORD)[1], 401)                     # home boss's password
+        self.assertEqual(self.acme_login("kisumu", PASSWORD)[1], 401)                    # a home user
+        self.assertEqual(self.acme_login(company="nope-fuels")[2]["error"],
+                         "Unknown company code — check it with your administrator")
+        # The company's name follows its name in the app
+        acme.req("PUT", "/api/settings", {"company_name": "Acme Fuels Ltd"})
+        self.assertEqual(self.httpd.RequestHandlerClass.registry.by_code("acme-fuels")["name"], "Acme Fuels Ltd")
+        anon = Client(self.base)
+        self.assertEqual(anon.req("GET", "/api/branding?company=acme-fuels")[1], {"company_name": "Acme Fuels Ltd", "found": True})
+        self.assertEqual(anon.req("GET", "/api/branding?company=zzz-zz")[1], {"company_name": "", "found": False})
+        self.assertEqual(anon.req("GET", "/api/branding")[1], {"company_name": ""})
+
+    def test_session_cookies_name_their_company(self):
+        h = self.httpd.RequestHandlerClass
+        acme, _, _ = self.acme_login()
+        cookie = next(c for c in acme.opener.handlers if hasattr(c, "cookiejar")).cookiejar
+        value = next(c.value for c in cookie if c.name == "pk_session")
+        self.assertTrue(value.startswith("acme-fuels."))
+
+        def me(cookie_value):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port)
+            conn.request("GET", "/api/me", headers={"Cookie": "pk_session=" + cookie_value})
+            resp = conn.getresponse()
+            body = json.loads(resp.read())
+            conn.close()
+            return resp.status, body
+
+        self.assertEqual(me(value)[1]["user"]["username"], "boss")
+        token = value.split(".", 1)[1]
+        self.assertEqual(me("main." + token)[0], 401)             # Acme's sign-in can't open the home company
+        self.assertEqual(me(token)[0], 401)                       # …nor without its code
+        home_token, _ = h.auth.login("boss", PASSWORD, "127.0.0.1")
+        self.assertEqual(me(home_token)[1]["company"]["home"], True)   # sign-ins from before companies still work
+        self.assertEqual(me("acme-fuels." + home_token)[0], 401)
+        acme.req("POST", "/api/logout")
+        self.assertEqual(me(value)[0], 401)
+
+    def test_password_reset_and_mpesa_go_to_the_right_company(self):
+        h = self.httpd.RequestHandlerClass
+        real = h.mailer
+        h.mailer = FakeMailer()
+        try:
+            self.acme.auth.set_contact(self.acme.auth.find("acmestaff")["id"], "staff@acme.example", None)
+            anon = Client(self.base)
+            anon.req("POST", "/api/password/forgot", {"company": "acme-fuels", "username": "acmestaff"})
+            self.assertEqual(h.mailer.sent[-1][0], ["staff@acme.example"])
+            code = re.search(r"\b(\d{6})\b", h.mailer.sent[-1][2]).group(1)
+            status, _, _ = anon.req("POST", "/api/password/reset", {"company": "acme-fuels", "username": "acmestaff",
+                                                                     "code": code, "new_password": "brand-new-pass-1"})
+            self.assertEqual(status, 200)
+            self.assertEqual(self.acme_login("acmestaff", "brand-new-pass-1")[1], 200)
+        finally:
+            h.mailer = real
+        # Safaricom reports Acme's till payments to Acme's own address
+        acme, _, _ = self.acme_login()
+        acme.req("PUT", "/api/stations/Acme%20Main/mpesa", {"shortcode": "7654321", "type": "till"})
+        secret = self.acme.mpesa.callback_secret()
+        self.assertNotEqual(secret, h.mpesa.callback_secret())
+        pay = {"TransID": "AC1", "TransTime": "20261014093015", "TransAmount": "700", "BusinessShortCode": "7654321"}
+        self.assertEqual(Client(self.base).req("POST", "/api/c2b/%s/confirm" % secret, pay)[0], 404)   # not the home one
+        self.assertEqual(Client(self.base).req("POST", "/api/c2b/acme-fuels/%s/confirm" % h.mpesa.callback_secret(), pay)[0], 404)
+        self.assertEqual(Client(self.base).req("POST", "/api/c2b/acme-fuels/%s/confirm" % secret, pay)[1]["ResultCode"], 0)
+        self.assertEqual(acme.req("GET", "/api/mpesa/payments?station=Acme%20Main&date=2026-10-14")[1]["total"], 700)
+        self.assertEqual(h.store.conn.execute("SELECT COUNT(*) FROM mpesa_payments WHERE trans_id = 'AC1'").fetchone()[0], 0)
+
+    def test_each_company_is_backed_up_into_its_own_folder(self):
+        h = self.httpd.RequestHandlerClass
+        server.run_company_jobs(h.tenants, overdue=True)
+        self.assertTrue(self.acme.backups.list())
+        self.assertNotEqual(self.acme.backups.folder, h.backups.folder)
+        self.assertTrue(self.acme.backups.folder.startswith(h.registry.data_root))
