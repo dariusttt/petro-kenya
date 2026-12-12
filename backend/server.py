@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PetroKenya backend.
+"""Dashaj Kenya backend.
 
 Serves the installable web app in ../frontend and a JSON REST API backed by
 SQLite, with user accounts so several branches can share one online server.
@@ -993,6 +993,7 @@ COMMON_PASSWORDS = {
     "iloveyou", "letmein1", "welcome1", "changeme", "football", "sunshine", "princess",
     "admin123", "admin1234", "administrator", "jesus123", "blessed1", "kenya123", "kenya254",
     "nairobi1", "nairobi123", "mombasa1", "safaricom", "mpesa123", "petrokenya", "petrol123",
+    "dashajkenya", "dashaj123", "dashaj1234",
 }
 
 
@@ -1396,8 +1397,8 @@ def companies_date(d):
 
 def receipt_pdf(pay, company, display_name=""):
     """A one-page receipt for a subscription payment."""
-    doc = pdf.Document("PetroKenya receipt %d" % pay["id"])
-    doc.heading("PetroKenya — Payment receipt", 18)
+    doc = pdf.Document("Dashaj Kenya receipt %d" % pay["id"])
+    doc.heading("Dashaj Kenya — Payment receipt", 18)
     doc.text("Receipt no. PK-%05d" % pay["id"], 11, bold=True)
     doc.space(8)
     try:
@@ -1408,11 +1409,11 @@ def receipt_pdf(pay, company, display_name=""):
             ("Date paid", paid), ("Amount", "KES {:,.2f}".format(pay["amount"])),
             ("Paid by", {"mpesa": "M-Pesa", "cash": "Cash", "bank": "Bank transfer"}.get(pay["method"], "Other")),
             ("M-Pesa code / reference", pay["trans_id"] or pay["reference"] or "—"),
-            ("For", "PetroKenya subscription, %s branch%s" % (pay["branches"] or 1, "" if (pay["branches"] or 1) == 1 else "es")),
+            ("For", "Dashaj Kenya subscription, %s branch%s" % (pay["branches"] or 1, "" if (pay["branches"] or 1) == 1 else "es")),
             ("Time added", "%s days" % (pay["days_added"] or 0)), ("Paid until", companies_date(pay["paid_until_after"]))]
     doc.table([("Item", 26, "l"), ("Details", 60, "l")], [list(r) for r in rows])
     doc.space(14)
-    doc.text("Thank you for using PetroKenya.", 10)
+    doc.text("Thank you for using Dashaj Kenya.", 10)
     doc.text("This is a payment receipt, not a tax invoice.", 8, grey=True)
     return doc.render()
 
@@ -1464,28 +1465,28 @@ def send_reminders(tenants, mailer, sms, day=None):
         p = sub["pay_to"]
         how = ("M-Pesa paybill %s, account number %s" % (p["shortcode"], p["account"]) if p["type"] == "paybill"
                else "M-Pesa till %s" % p["shortcode"]) if p["shortcode"] else \
-            ("call %s" % plan["sales_phone"] if plan["sales_phone"] else "contact PetroKenya")
+            ("call %s" % plan["sales_phone"] if plan["sales_phone"] else "contact Dashaj Kenya")
         what = "free trial" if sub["status"] == "trial" or not company["paid_until"] else "subscription"
         amount, annual = "KES {:,}".format(sub["monthly"]), "KES {:,}".format(sub["annual"])
         if kind.startswith("before"):
-            subject = "PetroKenya: your %s ends in %d day%s" % (what, left, "" if left == 1 else "s")
-            body = ("Your PetroKenya %s for %s ends on %s.\n\nTo keep using it without a break, pay %s for a month "
+            subject = "Dashaj Kenya: your %s ends in %d day%s" % (what, left, "" if left == 1 else "s")
+            body = ("Your Dashaj Kenya %s for %s ends on %s.\n\nTo keep using it without a break, pay %s for a month "
                     "(or %s for a year) to %s.\n" % (what, company["name"], companies_date(sub["ends"]), amount, annual, how))
         elif kind == "ended":
-            subject = "PetroKenya: your %s has ended" % what
-            body = ("Your PetroKenya %s for %s ended on %s. The app keeps working until %s; after that it becomes "
+            subject = "Dashaj Kenya: your %s has ended" % what
+            body = ("Your Dashaj Kenya %s for %s ended on %s. The app keeps working until %s; after that it becomes "
                     "read-only until it's paid.\n\nPay %s to %s.\n"
                     % (what, company["name"], companies_date(sub["ends"]), companies_date(sub["grace_until"]), amount, how))
         else:
-            subject = "PetroKenya is now read-only for %s" % company["name"]
-            body = ("PetroKenya for %s is now read-only: everyone can still sign in, see and download records, but "
+            subject = "Dashaj Kenya is now read-only for %s" % company["name"]
+            body = ("Dashaj Kenya for %s is now read-only: everyone can still sign in, see and download records, but "
                     "not save new days.\n\nPay %s to %s and it opens again as soon as the payment comes in.\n"
                     % (company["name"], amount, how))
         to = company_emails(tenant)
         if to and mailer.configured:
             mailer.send(to, subject, body)
-        short = {"before-1": "PetroKenya: your %s ends tomorrow." % what, "ended": "PetroKenya: your %s has ended." % what,
-                 "locked": "PetroKenya is now read-only."}.get(kind)
+        short = {"before-1": "Dashaj Kenya: your %s ends tomorrow." % what, "ended": "Dashaj Kenya: your %s has ended." % what,
+                 "locked": "Dashaj Kenya is now read-only."}.get(kind)
         if short and sms.configured and company["phone"]:
             sms.send(company["phone"], "%s Pay %s to %s." % (short, amount, how))
         registry.kv_set(key, day)
@@ -1502,7 +1503,7 @@ READ_ONLY_ALLOWED = {"/api/login", "/api/logout", "/api/me/password", "/api/me/c
 
 # ── HTTP layer ────────────────────────────────────────────────────────────────
 class Handler(BaseHTTPRequestHandler):
-    server_version = "PetroKenya/2.0"
+    server_version = "DashajKenya/2.0"
     store = None  # set in make_server()
     auth = None
     settings = mailer = alerts = credit = uploads = None
@@ -1935,10 +1936,10 @@ class Handler(BaseHTTPRequestHandler):
         if not sub["read_only"]:
             return
         if sub["status"] == "suspended":
-            msg = "This company's PetroKenya account is paused, so the app is read-only"
+            msg = "This company's Dashaj Kenya account is paused, so the app is read-only"
             msg += (" — call %s." % sub["sales_phone"]) if sub["sales_phone"] else "."
         else:
-            msg = "Your PetroKenya subscription ended on %s, so the app is read-only. " % sub["ends"]
+            msg = "Your Dashaj Kenya subscription ended on %s, so the app is read-only. " % sub["ends"]
             if sub["pay_to"]["shortcode"]:
                 msg += ("Pay KES %s to M-Pesa %s %s%s and it opens again. "
                         % ("{:,}".format(sub["monthly"]), "paybill" if sub["pay_to"]["type"] == "paybill" else "till",
@@ -1956,7 +1957,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _require_owner(self, user):
         if not self._is_owner(user):
-            raise ApiError(HTTPStatus.FORBIDDEN, "Only the PetroKenya owner can do that")
+            raise ApiError(HTTPStatus.FORBIDDEN, "Only the Dashaj Kenya owner can do that")
 
     def _owner_company(self, cid):
         company = self.registry.get(cid)
@@ -2074,7 +2075,7 @@ class Handler(BaseHTTPRequestHandler):
             company = self.registry.get(pay["company_id"])
             data = receipt_pdf(pay, company, self.tenants.get(company).settings.all()["company_name"])
             return self._send(HTTPStatus.OK, data, "application/pdf", {
-                "Content-Disposition": 'attachment; filename="petrokenya-receipt-%d.pdf"' % pay["id"]})
+                "Content-Disposition": 'attachment; filename="dashaj-kenya-receipt-%d.pdf"' % pay["id"]})
         raise ApiError(HTTPStatus.NOT_FOUND, "Not found")
 
     def _owner_update_company(self, company, body, user):
@@ -2144,7 +2145,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             pay = self.registry.record_unmatched(amount, trans_id, phone, name, ref, paid_at, raw)
             if pay:
-                self._owner_email("PetroKenya: payment to match — KES %s" % "{:,.0f}".format(amount),
+                self._owner_email("Dashaj Kenya: payment to match — KES %s" % "{:,.0f}".format(amount),
                                   "A subscription payment came in that doesn't name a company code.\n\n"
                                   "M-Pesa code: %s\nAmount: KES %s\nFrom: %s %s\nAccount number typed: %s\n\n"
                                   "Give it to the right company on the owner dashboard (/owner).\n"
@@ -2163,12 +2164,12 @@ class Handler(BaseHTTPRequestHandler):
         to = company_emails(tenant)
         until = companies_date(pay["paid_until_after"])
         if to and self.mailer.configured:
-            self.mailer.send(to, "PetroKenya: payment received — thank you",
+            self.mailer.send(to, "Dashaj Kenya: payment received — thank you",
                              "We received KES %s for %s (company code %s)%s.\n\nYour subscription is now paid until %s.\n"
                              "The receipt is in the app under Account → Subscription.\n"
                              % ("{:,.2f}".format(pay["amount"]), company["name"], company["code"],
                                 " — M-Pesa " + pay["trans_id"] if pay["trans_id"] else "", until))
-        self._owner_email("PetroKenya: %s paid KES %s" % (company["name"], "{:,.0f}".format(pay["amount"])),
+        self._owner_email("Dashaj Kenya: %s paid KES %s" % (company["name"], "{:,.0f}".format(pay["amount"])),
                           "%s (code %s) paid KES %s by %s%s.\nPaid until %s (%s days added).\n"
                           % (company["name"], company["code"], "{:,.2f}".format(pay["amount"]), pay["method"],
                              " " + pay["trans_id"] if pay["trans_id"] else "", until, pay["days_added"]))
@@ -2193,7 +2194,7 @@ class Handler(BaseHTTPRequestHandler):
             self.tenants.discard(company)
             raise
         self._note_active()
-        self._owner_email("PetroKenya: new sign-up — %s" % company["name"],
+        self._owner_email("Dashaj Kenya: new sign-up — %s" % company["name"],
                           "%s signed up for a free trial.\n\nCompany: %s (code %s)\nContact: %s, %s, %s\n"
                           "Trial ends: %s\n" % (company["name"], company["name"], company["code"],
                                                  company["contact_name"], company["phone"], company["email"],
@@ -2241,16 +2242,16 @@ class Handler(BaseHTTPRequestHandler):
         row, code = self.auth.start_reset(username, self._client_ip())
         if row:
             who = row["full_name"] or row["username"]
-            text = ("Your PetroKenya password reset code is %s. It works for %d minutes. "
+            text = ("Your Dashaj Kenya password reset code is %s. It works for %d minutes. "
                     "If you didn't ask for it, ignore this message." % (code, RESET_CODE_MINUTES))
             if row["email"] and self.mailer.configured:
-                self.mailer.send([row["email"]], "PetroKenya password reset code", text + "\n")
+                self.mailer.send([row["email"]], "Dashaj Kenya password reset code", text + "\n")
             elif row["phone"] and self.sms.configured:
-                self.sms.send(row["phone"], "PetroKenya code: %s (valid %d min). Don't share it." % (code, RESET_CODE_MINUTES))
+                self.sms.send(row["phone"], "Dashaj Kenya code: %s (valid %d min). Don't share it." % (code, RESET_CODE_MINUTES))
             else:
                 admins = self.auth.admin_emails(except_id=row["id"])
                 if admins and self.mailer.configured:
-                    self.mailer.send(admins, "PetroKenya: password reset for %s" % who,
+                    self.mailer.send(admins, "Dashaj Kenya: password reset for %s" % who,
                                      "%s (username %s) asked to reset their password.\n\nTheir code is %s and works "
                                      "for %d minutes. Give it to them only if you know they asked — in person or by "
                                      "phone, not by forwarding this email.\n" % (who, row["username"], code, RESET_CODE_MINUTES))
@@ -2288,7 +2289,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(HTTPStatus.NOT_FOUND, "Receipt not found")
             data = receipt_pdf(pay, self.registry.get(self.company["id"]), self.settings.all()["company_name"])
             return self._send(HTTPStatus.OK, data, "application/pdf", {
-                "Content-Disposition": 'attachment; filename="petrokenya-receipt-%d.pdf"' % pay["id"]})
+                "Content-Disposition": 'attachment; filename="dashaj-kenya-receipt-%d.pdf"' % pay["id"]})
         # ── The owner: running the service ──
         if path.startswith("/api/owner/"):
             self._require_owner(user)
@@ -2371,7 +2372,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.OK, analytics(self.store.list(station=station)))
         if path == "/api/export.csv" and m == "GET":
             station = self._station_scope(user, q.get("station"))
-            name = "PetroKenya_%s_%s.csv" % (
+            name = "DashajKenya_%s_%s.csv" % (
                 (station or "All-Branches").replace(" ", "-"), datetime.now().strftime("%Y-%m-%d"))
             return self._send(HTTPStatus.OK, to_csv(self.store.list(station=station), sees_private(user)).encode("utf-8"),
                               "text/csv; charset=utf-8",
@@ -2630,7 +2631,7 @@ class Handler(BaseHTTPRequestHandler):
             if not to:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Add at least one alert email address first")
             try:
-                self.mailer.send_now(to, "PetroKenya test alert", "Alert emails from PetroKenya are working.\n")
+                self.mailer.send_now(to, "Dashaj Kenya test alert", "Alert emails from Dashaj Kenya are working.\n")
             except Exception as e:
                 raise ApiError(HTTPStatus.BAD_GATEWAY, business.explain_mail_error(e))
             return self._json(HTTPStatus.OK, {"sent_to": to})
@@ -2685,7 +2686,7 @@ class Handler(BaseHTTPRequestHandler):
                     for d in report["missing_etims"]:
                         w.writerow([d["date"], csv_cell(d["station"])])
                 return self._send(HTTPStatus.OK, buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8",
-                                  {"Content-Disposition": 'attachment; filename="PetroKenya_VAT_%s_%s.csv"'
+                                  {"Content-Disposition": 'attachment; filename="DashajKenya_VAT_%s_%s.csv"'
                                    % ((station or "All-Branches").replace(" ", "-"), month)})
             return self._json(HTTPStatus.OK, report)
 
@@ -2707,7 +2708,7 @@ class Handler(BaseHTTPRequestHandler):
                     w.writerow([csv_cell(b["station"]), b["days"], b["approved_days"]]
                                + [b[f["key"]] for f in report["fields"]])
                 return self._send(HTTPStatus.OK, buf.getvalue().encode("utf-8"), "text/csv; charset=utf-8",
-                                  {"Content-Disposition": 'attachment; filename="PetroKenya_%s_%s.csv"'
+                                  {"Content-Disposition": 'attachment; filename="DashajKenya_%s_%s.csv"'
                                    % ((station or "All-Branches").replace(" ", "-"), month)})
             return self._json(HTTPStatus.OK, report)
 
@@ -2946,7 +2947,7 @@ def main():
     registry = httpd.RequestHandlerClass.registry
     host, port = httpd.server_address[:2]
     shown = "localhost" if host in ("127.0.0.1", "0.0.0.0") else host
-    print(f"⛽ PetroKenya running at http://{shown}:{port}")
+    print(f"⛽ Dashaj Kenya running at http://{shown}:{port}")
     print(f"   Database: {httpd.RequestHandlerClass.store.path}")
     print(f"   Companies: {len(registry.all())} (list kept in {registry.path})")
     print("   Press Ctrl+C to stop.")

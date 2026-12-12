@@ -1,6 +1,6 @@
-# PetroKenya — Station Dashboard
+# Dashaj Kenya — Station Dashboard
 
-Daily fuel station management for PetroKenya branches: pump meters, payments
+Daily fuel station management for Dashaj Kenya branches: pump meters, payments
 (M-Pesa / cash / credit / card), gases & lubricants, tank dips, expenses, credit
 invoices, KRA tax figures, analytics and records.
 
@@ -170,10 +170,10 @@ are kept and join that branch as soon as its number is entered.
 **Restoring** (stop the app first):
 
 ```bash
-python3 backend/server.py restore petrokenya-backup-2026-11-14_2300.zip
+python3 backend/server.py restore dashaj-kenya-backup-2026-11-14_2300.zip
 ```
 
-It checks the zip holds a sound PetroKenya database, keeps the database it replaces as
+It checks the zip holds a sound Dashaj Kenya database, keeps the database it replaces as
 `backups/before-restore-….sqlite3` (so a restore can be undone), then puts the backup and its
 photos in place. On Render: open the service's **Shell** tab, put the zip in `/var/data`
 (for example with `curl -o /var/data/restore.zip <link to the file>`), run
@@ -191,7 +191,7 @@ replaces what's there now.
 
 ## Many companies on one server
 
-PetroKenya can serve many fuel-station companies from one server. **Each company has its
+Dashaj Kenya can serve many fuel-station companies from one server. **Each company has its
 own database, receipt photos and backups**, in its own folder, so no company can see
 another's records, users or settings.
 
@@ -212,7 +212,7 @@ another's records, users or settings.
 
 ## Selling it: sign-up, free trial and subscriptions
 
-- **Website:** `/welcome` explains PetroKenya and its price, and has the sign-up form.
+- **Website:** `/welcome` explains Dashaj Kenya and its price, and has the sign-up form.
   `/terms` and `/privacy` are the terms of service and privacy notice. The sign-in
   screen links to the website.
 - **Sign-up:** a station owner enters their company name, a company code (suggested
@@ -381,10 +381,10 @@ sender name). Without them, codes go by email only.
 - **👤 → Sign out other devices** ends your other sign-ins; admins can sign any user
   out everywhere (⎋ next to the user).
 
-**Company name:** the admin sets it under **👤 → 🏢 Company**. It replaces the PetroKenya
-wordmark at the top of the app and on the sign-in screen (with "Powered by PetroKenya" beneath),
+**Company name:** the admin sets it under **👤 → 🏢 Company**. It replaces the Dashaj Kenya
+wordmark at the top of the app and on the sign-in screen (with "Powered by Dashaj Kenya" beneath),
 names the browser tab, heads the PDF backup report, and fills the KRA business name when that's
-left blank. Leave it empty to show PetroKenya.
+left blank. Leave it empty to show Dashaj Kenya.
 
 **Branches** are added by the admin under **👤 → 🏪 Branches**; a new install starts with none,
 and nothing can be recorded until the first branch exists. Every branch picker (Fuel Entry,

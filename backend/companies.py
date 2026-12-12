@@ -1,4 +1,4 @@
-"""Many companies on one PetroKenya server.
+"""Many companies on one Dashaj Kenya server.
 
 Each customer company has its own SQLite database, receipt photos and backups in its own
 folder, so one company can never see another's records. This module keeps the list of
@@ -25,6 +25,7 @@ from business import Error
 CODE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,18}[a-z0-9]$")
 RESERVED_CODES = frozenset({
     "api", "www", "admin", "owner", "owners", "app", "help", "support", "demo", "test", "petrokenya",
+    "dashaj", "dashaj-kenya", "dashajkenya",
     "billing", "signup", "login", "static", "mail", "root", "system", "home", "welcome"})
 
 

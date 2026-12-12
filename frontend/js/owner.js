@@ -1,4 +1,4 @@
-/* PetroKenya owner dashboard: every customer company, their subscriptions and payments,
+/* Dashaj Kenya owner dashboard: every customer company, their subscriptions and payments,
    and the price and billing settings. Only the home company's admins can open it. */
 const $ = id => document.getElementById(id);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, ch =>
@@ -38,9 +38,9 @@ function gate(html) {
 async function load() {
   try {
     const me = await api('GET', '/me');
-    if (!me.user.owner) return gate('🔒 Only the PetroKenya owner can open this page. <a href="/">Back to the app</a>');
+    if (!me.user.owner) return gate('🔒 Only the Dashaj Kenya owner can open this page. <a href="/">Back to the app</a>');
   } catch (e) {
-    return gate(e.status === 401 ? '🔑 Sign in to PetroKenya first (your own company, as an admin), then come back here. <a href="/">Sign in</a>'
+    return gate(e.status === 401 ? '🔑 Sign in to Dashaj Kenya first (your own company, as an admin), then come back here. <a href="/">Sign in</a>'
       : '📴 ' + esc(e.message));
   }
   try {

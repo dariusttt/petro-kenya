@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════════════════
-   PetroKenya — in-browser stand-in for backend/server.py, used ONLY by the
+   Dashaj Kenya — in-browser stand-in for backend/server.py, used ONLY by the
    website preview (preview/build_preview.py). It answers the app's /api calls
    from data kept in this browser, follows the same rules as the real server
    (roles, locks, history, bin, prices, alerts, credit, reports) and starts with
@@ -806,7 +806,7 @@
       db.backups = db.backups || [];
       if (method === 'POST') {
         const at = nowIso(), stamp = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 16).replace('T', '_').replace(':', '');
-        const backup = { name: 'petrokenya-backup-' + stamp + '.zip', size: JSON.stringify(db).length, at };
+        const backup = { name: 'dashaj-kenya-backup-' + stamp + '.zip', size: JSON.stringify(db).length, at };
         db.backups = [backup, ...db.backups].slice(0, 14);
         return { backup, backups: db.backups };
       }

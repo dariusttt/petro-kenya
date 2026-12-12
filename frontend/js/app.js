@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════════════════
-   PetroKenya — station dashboard (browser side)
+   Dashaj Kenya — station dashboard (browser side)
    compute() mirrors the server's engine in backend/server.py; the server is the
    source of truth and recomputes every figure on save.
    ══════════════════════════════════════════════════════════════════════════════ */
@@ -347,7 +347,7 @@ function applyUserToUI() {
   const sel = $('fStation');
   if (fixed) sel.value = USER.station;
   sel.disabled = !!fixed;
-  $('hStation').textContent = sel.value || 'PetroKenya';
+  $('hStation').textContent = sel.value || 'Dashaj Kenya';
   $('filterStationBtn').style.display = fixed ? 'none' : '';
   if (fixed) $('filterStation').style.display = 'none';
   $('eraseAllBtn').style.display = isAdmin ? '' : 'none';
@@ -620,7 +620,7 @@ function openAccount() {
     $('ownerLink').hidden = !USER.owner;
     if (code) $('coCodeNote').innerHTML = `🔑 Company code: <b translate="no">${esc(code)}</b> — everyone types it when signing in on a new phone.`;
     $('coName').value = COMPANY;
-    $('coSum').textContent = COMPANY || 'Not set — PetroKenya shows at the top';
+    $('coSum').textContent = COMPANY || 'Not set — Dashaj Kenya shows at the top';
     MP_EDITING = null; renderStationsAdmin(); loadMpesaStatus();
     showAddUser(false); loadUsers();
     loadAlertSettings(); loadTaxSettings();
@@ -869,7 +869,7 @@ function renderStationPickers() {
   fill('nuStation', '<option value="">All branches</option>');
   $('priceStations').innerHTML = STATIONS.map(n =>
     `<label class="chk"><input type="checkbox" name="priceStation" value="${esc(n)}"> <span translate="no">${esc(n)}</span></label>`).join('');
-  $('hStation').textContent = sv('fStation') || 'PetroKenya';
+  $('hStation').textContent = sv('fStation') || 'Dashaj Kenya';
   const note = $('noBranchNote');
   note.hidden = !USER || STATIONS.length > 0;
   note.textContent = USER && USER.role === 'admin'
@@ -913,7 +913,7 @@ async function renameStation() {
     const onOld = ['fStation', 'filterStation', 'nuStation'].filter(id => $(id).value === old);
     renderStationPickers();
     onOld.forEach(id => { $(id).value = res.station; });
-    $('hStation').textContent = sv('fStation') || 'PetroKenya';
+    $('hStation').textContent = sv('fStation') || 'Dashaj Kenya';
     renderStationsAdmin();
     await syncFromServer();
     loadRecs(); loadUsers(); applyUserToUI(); loadRecordForDateAndStation(); loadMpesaStatus();
@@ -2721,7 +2721,7 @@ function printInvoice(id) {
       .foot{margin-top:24px;font-size:10px;color:#888;text-align:center}
     </style></head>
     <body>
-      <h1>⛽ ${esc(inv.station || 'PetroKenya')}</h1>
+      <h1>⛽ ${esc(inv.station || 'Dashaj Kenya')}</h1>
       <div class="sub">Fuel Credit Invoice &nbsp;·&nbsp; ${esc(inv.invoiceNo)}</div>
       <div class="row"><span>Date</span><span>${esc(inv.date)}</span></div>
       <div class="row"><span>Customer Name</span><span>${esc(inv.customer)}</span></div>
@@ -3201,7 +3201,7 @@ function exportCSV() {
   const blob  = new Blob([hdr + '\n' + rows.join('\n')], { type: 'text/csv' });
   const a     = document.createElement('a');
   a.href      = URL.createObjectURL(blob);
-  a.download  = `PetroKenya_${sv('fStation').replace(/\s+/g,'-') || 'Station'}_${todayLocal()}.csv`;
+  a.download  = `DashajKenya_${sv('fStation').replace(/\s+/g,'-') || 'Station'}_${todayLocal()}.csv`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
@@ -3312,7 +3312,7 @@ const dayCount = n => `${n} day${n === 1 ? '' : 's'}`;
 
 function payHow(s) {
   const p = s.pay_to || {};
-  if (!p.shortcode) return s.sales_phone ? `PetroKenya (call ${esc(s.sales_phone)})` : 'PetroKenya';
+  if (!p.shortcode) return s.sales_phone ? `Dashaj Kenya (call ${esc(s.sales_phone)})` : 'Dashaj Kenya';
   return p.type === 'paybill' ? `M-Pesa paybill <b>${esc(p.shortcode)}</b>, account <b translate="no">${esc(p.account)}</b>`
     : `M-Pesa till <b>${esc(p.shortcode)}</b>`;
 }
@@ -3361,7 +3361,7 @@ function renderSubSection() {
   }[s.status] || s.status;
   $('subSum').textContent = state;
   const p = s.pay_to || {};
-  const steps = !p.shortcode ? `<div>Call ${esc(s.sales_phone || 'PetroKenya')} for payment details.</div>`
+  const steps = !p.shortcode ? `<div>Call ${esc(s.sales_phone || 'Dashaj Kenya')} for payment details.</div>`
     : p.type === 'paybill'
       ? `<ol><li>M-Pesa → Lipa na M-Pesa → <b>Pay Bill</b></li><li>Business number: <b>${esc(p.shortcode)}</b></li>
          <li>Account number: <b translate="no">${esc(p.account)}</b></li><li>Amount: <b>${fmtKes(s.monthly)}</b> for a month, or <b>${fmtKes(s.annual)}</b> for a year</li></ol>`
@@ -3401,15 +3401,15 @@ function applyBranding(name) {
   [['brandName', 'brandSub'], ['loginBrandName', 'loginBrandSub']].forEach(([h, sub]) => {
     if (COMPANY) {
       $(h).textContent = COMPANY;
-      $(sub).textContent = 'POWERED BY PETROKENYA';
+      $(sub).textContent = 'POWERED BY DASHAJ KENYA';
     } else {
-      $(h).innerHTML = 'Petro<span>Kenya</span>';
+      $(h).innerHTML = 'Dashaj <span>Kenya</span>';
       $(sub).textContent = 'STATION MANAGEMENT SYSTEM';
     }
     $(h).classList.toggle('company', !!COMPANY);
     $(sub).classList.toggle('powered', !!COMPANY);
   });
-  document.title = COMPANY ? COMPANY + ' — PetroKenya' : 'PetroKenya — Station Dashboard';
+  document.title = COMPANY ? COMPANY + ' — Dashaj Kenya' : 'Dashaj Kenya — Station Dashboard';
   if (COMPANY && $('kBiz') && !$('kBiz').value) $('kBiz').placeholder = COMPANY;
 }
 
@@ -3432,7 +3432,7 @@ async function saveCompanyName() {
     storeSet(BRAND_KEY, { company_name: settings.company_name });
     applyBranding(settings.company_name);
     $('coName').value = settings.company_name;
-    $('coSum').textContent = settings.company_name || 'Not set — PetroKenya shows at the top';
+    $('coSum').textContent = settings.company_name || 'Not set — Dashaj Kenya shows at the top';
     $('companySec').open = false;
     toast(settings.company_name ? '✅ Company name saved — ' + settings.company_name : '✅ Company name cleared');
   } catch (e) { toast('⚠️ ' + e.message, true); }
@@ -3442,7 +3442,7 @@ async function init() {
   loadBranding();
   // Auto-set today's date (local time, Kenya-correct)
   applyTodayDate();
-  $('hStation').textContent = sv('fStation') || 'PetroKenya';
+  $('hStation').textContent = sv('fStation') || 'Dashaj Kenya';
   registerServiceWorker();
   renderInvoices();
   renderMiscItems();

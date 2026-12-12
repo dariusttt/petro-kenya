@@ -7,6 +7,7 @@ import http.client
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import threading
@@ -842,7 +843,7 @@ class BackupTest(ServerCase):
         super().setUp()
         self.backups = self.httpd.RequestHandlerClass.backups
         for f in os.listdir(self.backups.folder):
-            if f.startswith("petrokenya-backup-"):
+            if f.startswith(("dashaj-kenya-backup-", "petrokenya-backup-")):
                 os.remove(os.path.join(self.backups.folder, f))
 
     def test_only_admins_back_up_and_download(self):
@@ -855,7 +856,14 @@ class BackupTest(ServerCase):
         status, res, _ = self.admin.req("POST", "/api/backups", {})
         self.assertEqual(status, 201)
         name = res["backup"]["name"]
+        self.assertTrue(name.startswith("dashaj-kenya-backup-"))
         self.assertEqual([b["name"] for b in self.admin.req("GET", "/api/backups")[1]["backups"]], [name])
+        # Backups made before the rename keep their old name and still show and download
+        old = "petrokenya-backup-2020-01-01_0000.zip"
+        shutil.copy(os.path.join(self.backups.folder, name), os.path.join(self.backups.folder, old))
+        self.assertEqual([b["name"] for b in self.admin.req("GET", "/api/backups")[1]["backups"]], [name, old])
+        self.assertEqual(self.admin.opener.open(self.base + "/api/backups/" + old).status, 200)
+        os.remove(os.path.join(self.backups.folder, old))
         self.assertEqual(staff.req("GET", "/api/backups/" + name)[0], 403)
         self.assertEqual(self.admin.req("GET", "/api/backups/../t.sqlite3")[0], 404)
         self.assertEqual(self.admin.req("GET", "/api/backups/nope.zip")[0], 404)
@@ -899,8 +907,8 @@ class BackupTest(ServerCase):
             status, res, _ = self.admin.req("POST", "/api/backups/email", {})
             self.assertEqual((status, res["sent_to"]), (200, ["owner@example.com"]))
             (pdf_file, pdf_data), (filename, data) = handler.backups.mailer.attachments
-            self.assertTrue(pdf_file.startswith("petrokenya-report-") and pdf_data.startswith(b"%PDF-"))
-            self.assertTrue(filename.startswith("petrokenya-db-"))
+            self.assertTrue(pdf_file.startswith("dashaj-kenya-report-") and pdf_data.startswith(b"%PDF-"))
+            self.assertTrue(filename.startswith("dashaj-kenya-db-"))
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 self.assertEqual(z.namelist(), ["petrokenya.sqlite3"])
             self.assertTrue(self.admin.req("GET", "/api/backups")[1]["last_email"]["ok"])
@@ -1803,8 +1811,8 @@ class BillingTest(BillingCase):
         self.assertEqual([(p["trans_id"], p["amount"], p["days_added"]) for p in sub["payments"]], [("QA1", 3000, 30)])
         # Told: the company and the owner
         subjects = [m[1] for m in h.mailer.sent]
-        self.assertIn("PetroKenya: payment received — thank you", subjects)
-        self.assertIn("PetroKenya: Baraka Petroleum Ltd paid KES 3,000", subjects)
+        self.assertIn("Dashaj Kenya: payment received — thank you", subjects)
+        self.assertIn("Dashaj Kenya: Baraka Petroleum Ltd paid KES 3,000", subjects)
         # A year's price buys a year; the account number can be typed in capitals with spaces
         self.pay("QA2", 30000, ref=" BARAKA-PETROLEUM ")
         self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], "2027-12-14")
@@ -1828,7 +1836,7 @@ class BillingTest(BillingCase):
         self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], None)
         waiting = h.registry.payments(unmatched=True)
         self.assertEqual([(p["trans_id"], p["bill_ref"]) for p in waiting], [("QC1", "wrong-code")])
-        self.assertEqual(h.mailer.sent[-1][1], "PetroKenya: payment to match — KES 3,000")
+        self.assertEqual(h.mailer.sent[-1][1], "Dashaj Kenya: payment to match — KES 3,000")
         # A full phone number that is the company's contact number matches (Safaricom often hides it)
         self.pay("QC2", 3000, ref="", phone="254712345678")
         self.assertEqual(h.registry.by_code("baraka-petroleum")["paid_until"], "2026-12-14")

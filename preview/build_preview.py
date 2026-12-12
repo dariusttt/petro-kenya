@@ -52,8 +52,8 @@ def build():
     assert n == 2, "expected the i18n and app scripts in index.html"
 
     head = "\n".join([
-        "<title>PetroKenya Station Dashboard</title>",
-        '<meta name="description" content="Website preview of the PetroKenya station app with example data.">',
+        "<title>Dashaj Kenya Station Dashboard</title>",
+        '<meta name="description" content="Website preview of the Dashaj Kenya station app with example data.">',
         '<link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:'
         'wght@400;500;600&display=swap" rel="stylesheet">',
         "<style>\n%s\n%s</style>" % (read(FRONTEND, "css", "styles.css"), PREVIEW_CSS),
