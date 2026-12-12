@@ -391,7 +391,10 @@ body.no-profit .pbox-4 .pbox-item+.pbox-item{border-left:1px solid var(--brd);bo
 .login-error.ok{color:var(--acc)}
 .login-hint{display:block;min-height:0;margin-top:4px;font-size:.72rem;color:var(--red)}
 .login-hint:empty{display:none}
-.login-link{color:var(--acc);font-weight:700}
+.login-trial{display:block;margin:8px 0 0;padding:12px 10px;border:1px dashed var(--brd);border-radius:10px;
+  text-align:center;font-family:var(--mono);font-size:.74rem;line-height:1.6;color:var(--mut);text-decoration:none}
+.login-trial b{color:var(--acc);font-weight:700;text-decoration:underline;white-space:nowrap}
+.login-trial:hover,.login-trial:active{border-color:var(--acc);background:rgba(62,207,50,.06)}
 /* Subscription: trial days left, payment due, read-only */
 .sub-banner{margin-bottom:14px;padding:11px 15px;border-radius:8px;border:1px solid;font-family:var(--mono);font-size:.76rem;line-height:1.6}
 .sub-banner.trial{background:rgba(91,184,224,.07);border-color:rgba(91,184,224,.3);color:var(--blue)}

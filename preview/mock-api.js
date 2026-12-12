@@ -914,6 +914,9 @@
   };
   document.addEventListener('DOMContentLoaded', () => {
     document.body.classList.add('preview');
+    // The sign-up page lives on the real server, not in this one-company preview
+    const trial = document.getElementById('loginTrial');
+    if (trial) { trial.href = 'https://petrokenya.onrender.com/welcome.html'; trial.target = '_blank'; trial.rel = 'noopener'; }
     const form = document.querySelector('.login-modal');
     if (form) {
       const box = document.createElement('div');

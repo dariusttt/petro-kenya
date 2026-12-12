@@ -24,6 +24,7 @@ const SW = {
   'Offline · Saving on this phone': 'Nje ya mtandao · Inahifadhi kwenye simu hii',
   'Sign in': 'Ingia', 'Sign out': 'Toka', 'Install': 'Sakinisha', 'Username': 'Jina la mtumiaji',
   'Password': 'Nenosiri', 'Ask your administrator for an account.': 'Omba akaunti kutoka kwa msimamizi wako.',
+  'New to Dashaj Kenya?': 'Mgeni kwa Dashaj Kenya?', 'Start a free trial →': 'Anza majaribio ya bure →',
   'Company code': 'Msimbo wa kampuni',
   'Unknown company code — check it with your administrator': 'Msimbo wa kampuni haujulikani — uthibitishe na msimamizi wako',
   '⚠️ No company with that code — check it with your administrator': '⚠️ Hakuna kampuni yenye msimbo huo — uthibitishe na msimamizi wako',
