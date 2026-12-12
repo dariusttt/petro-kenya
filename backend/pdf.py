@@ -115,7 +115,7 @@ class Document:
         assert add("<< /Type /Pages /Kids [%s] /Count %d >>"
                    % (" ".join("%d 0 R" % p for p in page_ids), len(page_ids))) == pages_id
         catalog = add("<< /Type /Catalog /Pages %d 0 R >>" % pages_id)
-        info = add("<< /Title (%s) /Producer (PetroKenya) >>" % _text(self.title))
+        info = add("<< /Title (%s) /Producer (Dashaj Kenya) >>" % _text(self.title))
 
         out = bytearray(b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n")
         offsets = []

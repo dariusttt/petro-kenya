@@ -359,10 +359,10 @@ class Alerts:
 
     def email(self, alerts, rec):
         to = [e.strip() for e in self.settings.all()["alert_emails"].split(",") if e.strip()]
-        subject = "PetroKenya alert: %s — %s" % (rec["station"], ", ".join(
+        subject = "Dashaj Kenya alert: %s — %s" % (rec["station"], ", ".join(
             sorted({ALERT_TITLES.get(a["kind"], a["kind"]) for a in alerts})))
         body = "\n".join(["• " + a["message"] for a in alerts]) + \
-            "\n\nOpen the PetroKenya app to see the full record.\n"
+            "\n\nOpen the Dashaj Kenya app to see the full record.\n"
         if self.mailer.send(to, subject, body):
             with self.store.lock:
                 self.store.conn.executemany("UPDATE alerts SET emailed = 1 WHERE id = ?",
@@ -1108,8 +1108,8 @@ def backup_report_pdf(db_file, made_at, photos=0):
         conn.close()
     money = lambda v: "{:,.0f}".format(num(v))
     litres = lambda v: "{:,.0f}".format(num(v))
-    doc = pdf.Document("%s backup report - %s" % (company or "PetroKenya", made_at))
-    doc.heading("%s - Backup Report" % (company or "PetroKenya"), 18)
+    doc = pdf.Document("%s backup report - %s" % (company or "Dashaj Kenya", made_at))
+    doc.heading("%s - Backup Report" % (company or "Dashaj Kenya"), 18)
     doc.text("Made %s.  %d saved day%s across %d branch%s, %d user%s, %d receipt photo%s." % (
         made_at, len(records), "" if len(records) == 1 else "s",
         len({r["station"] for r in records}), "" if len({r["station"] for r in records}) == 1 else "es",
@@ -1147,7 +1147,7 @@ def backup_report_pdf(db_file, made_at, photos=0):
 BACKUP_KEEP = 14                       # copies kept on the server
 BACKUP_EVERY = timedelta(hours=24)
 BACKUP_EMAIL_LIMIT = 20 * 1024 * 1024  # most mail services refuse attachments much bigger than this
-BACKUP_NAME_RE = re.compile(r"^petrokenya-backup-(\d{4}-\d{2}-\d{2}_\d{4})(?:-(\d+))?\.zip$")
+BACKUP_NAME_RE = re.compile(r"^(?:dashaj-kenya|petrokenya)-backup-(\d{4}-\d{2}-\d{2}_\d{4})(?:-(\d+))?\.zip$")
 UPLOAD_NAME_RE = re.compile(r"^[0-9a-f]{32}$")
 DB_IN_ZIP = "petrokenya.sqlite3"
 KENYA = timezone(timedelta(hours=3))
@@ -1228,7 +1228,7 @@ class Backups:
             taken = [int(m.group(2) or 1) for m in map(BACKUP_NAME_RE.match, os.listdir(self.folder))
                      if m and m.group(1) == stamp]
             n = max(taken) + 1 if taken else 1
-            name = "petrokenya-backup-%s%s.zip" % (stamp, "-%d" % n if n > 1 else "")
+            name = "dashaj-kenya-backup-%s%s.zip" % (stamp, "-%d" % n if n > 1 else "")
             part = os.path.join(self.folder, name + ".part")
             with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED) as z:
                 z.write(db, DB_IN_ZIP)
@@ -1278,16 +1278,16 @@ class Backups:
             raise Error(HTTPStatus.BAD_REQUEST, self.last_email["error"])
         try:
             self.mailer.send_now(
-                to, "PetroKenya backup %s" % day,
-                "Attached is the PetroKenya backup as of %s:\n\n"
-                "  - petrokenya-report-%s.pdf: every saved day per branch, to open and read on any phone\n"
+                to, "Dashaj Kenya backup %s" % day,
+                "Attached is the Dashaj Kenya backup as of %s:\n\n"
+                "  - dashaj-kenya-report-%s.pdf: every saved day per branch, to open and read on any phone\n"
                 "    or computer.\n"
-                "  - petrokenya-db-%s.zip: the database itself, to put the app back as it was. It isn't\n"
+                "  - dashaj-kenya-db-%s.zip: the database itself, to put the app back as it was. It isn't\n"
                 "    meant to be opened; to restore, stop the app and run\n"
-                "        python3 backend/server.py restore petrokenya-db-%s.zip\n\n"
+                "        python3 backend/server.py restore dashaj-kenya-db-%s.zip\n\n"
                 "Receipt photos are not included (download a full backup from the app for those).\n"
                 % (day, day, day, day),
-                [("petrokenya-report-%s.pdf" % day, report), ("petrokenya-db-%s.zip" % day, data)])
+                [("dashaj-kenya-report-%s.pdf" % day, report), ("dashaj-kenya-db-%s.zip" % day, data)])
         except Exception as e:
             self.last_email["error"] = explain_mail_error(e)[:300]
             raise Error(HTTPStatus.BAD_GATEWAY, self.last_email["error"])
@@ -1330,7 +1330,7 @@ def restore(zip_path, db_path, uploads_dir, backups_dir):
     try:
         z = zipfile.ZipFile(zip_path)
     except (OSError, zipfile.BadZipFile):
-        raise Error(HTTPStatus.BAD_REQUEST, "That isn't a PetroKenya backup zip")
+        raise Error(HTTPStatus.BAD_REQUEST, "That isn't a Dashaj Kenya backup zip")
     with z, tempfile.TemporaryDirectory() as tmp:
         if DB_IN_ZIP not in z.namelist():
             raise Error(HTTPStatus.BAD_REQUEST, "No %s inside that zip" % DB_IN_ZIP)
@@ -1346,7 +1346,7 @@ def restore(zip_path, db_path, uploads_dir, backups_dir):
         except sqlite3.DatabaseError:
             ok, tables = False, set()
         if not ok or not {"records", "users"} <= tables:
-            raise Error(HTTPStatus.BAD_REQUEST, "The database in that zip is damaged or not PetroKenya's")
+            raise Error(HTTPStatus.BAD_REQUEST, "The database in that zip is damaged or not Dashaj Kenya's")
         saved = None
         if os.path.exists(db_path):
             os.makedirs(backups_dir, exist_ok=True)

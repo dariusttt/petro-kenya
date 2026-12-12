@@ -1,6 +1,6 @@
 {
-  "name": "PetroKenya Station Dashboard",
-  "short_name": "PetroKenya",
+  "name": "Dashaj Kenya Station Dashboard",
+  "short_name": "Dashaj Kenya",
   "description": "Daily fuel station sales, payments, dips, expenses and KRA tax.",
   "id": "/",
   "start_url": "/",

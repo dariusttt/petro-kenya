@@ -1,4 +1,4 @@
-/* PetroKenya website pages (welcome, terms, privacy, owner): on top of styles.css */
+/* Dashaj Kenya website pages (welcome, terms, privacy, owner): on top of styles.css */
 body.site{min-height:100vh}
 .site input:not([type]),.site input[type=email],.site input[type=tel]{
   background:var(--s2);border:1px solid var(--brd);color:var(--txt);

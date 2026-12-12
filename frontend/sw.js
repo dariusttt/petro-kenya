@@ -1,10 +1,10 @@
-/* PetroKenya service worker — lets the installed app open without internet.
+/* Dashaj Kenya service worker — lets the installed app open without internet.
    App files are cached; /api calls always go to the network (records live on
    the server, the page keeps its own read-only copy for offline viewing).
    Bump VERSION whenever frontend files change so phones pick up the update. */
-const VERSION = 'pk-v37';
+const VERSION = 'pk-v38';
 const SHELL = [
-  '/', '/index.html', '/css/styles.css?v=36', '/js/i18n.js?v=36', '/js/app.js?v=36', '/manifest.webmanifest',
+  '/', '/index.html', '/css/styles.css?v=37', '/js/i18n.js?v=37', '/js/app.js?v=37', '/manifest.webmanifest',
   '/icons/icon.svg', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/apple-touch-icon.png'
 ];
 

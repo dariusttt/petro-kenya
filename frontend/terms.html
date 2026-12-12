@@ -3,29 +3,29 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover">
-<title>Terms of service — PetroKenya</title>
+<title>Terms of service — Dashaj Kenya</title>
 <meta name="theme-color" content="#080c08">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/styles.css?v=36">
-<link rel="stylesheet" href="css/site.css?v=36">
+<link rel="stylesheet" href="css/styles.css?v=37">
+<link rel="stylesheet" href="css/site.css?v=37">
 </head>
 <body class="site">
 <header class="site-top">
   <a class="logo" href="/welcome.html" style="text-decoration:none">
     <div class="logo-mark">⛽</div>
-    <div class="logo-text"><h1 translate="no">Petro<span>Kenya</span></h1><small>STATION MANAGEMENT SYSTEM</small></div>
+    <div class="logo-text"><h1 translate="no">Dashaj <span>Kenya</span></h1><small>STATION MANAGEMENT SYSTEM</small></div>
   </a>
   <a class="btn btn-o btn-sm" href="/">Sign in</a>
 </header>
 <main class="site-main doc">
   <h2>Terms of service</h2>
   <p class="when">Last updated: December 2026</p>
-  <p>These terms are between PetroKenya ("we") and the company that signs up ("you"). By signing up or using
-    PetroKenya you agree to them.</p>
+  <p>These terms are between Dashaj Kenya ("we") and the company that signs up ("you"). By signing up or using
+    Dashaj Kenya you agree to them.</p>
 
   <h3>1. The service</h3>
-  <p>PetroKenya is an online app for running fuel stations: daily sales, pump and tank readings, payments,
+  <p>Dashaj Kenya is an online app for running fuel stations: daily sales, pump and tank readings, payments,
     credit customers, alerts, reports and backups. We provide it as it is and improve it over time.</p>
 
   <h3>2. Free trial</h3>
@@ -58,13 +58,13 @@
   <h3>6. Your responsibilities</h3>
   <ul>
     <li>Keep passwords private, give each person their own account, and remove people who leave.</li>
-    <li>Check the figures you enter. PetroKenya's calculations (shortages, VAT, eTIMS figures) are aids for
+    <li>Check the figures you enter. Dashaj Kenya's calculations (shortages, VAT, eTIMS figures) are aids for
       running the station; your accountant and your filings with KRA remain your responsibility.</li>
     <li>Use the service lawfully and only for your own business.</li>
   </ul>
 
   <h3>7. Availability and backups</h3>
-  <p>We aim to keep PetroKenya available at all times and make a backup of every company each night, but
+  <p>We aim to keep Dashaj Kenya available at all times and make a backup of every company each night, but
     we cannot promise it will never be interrupted. The app keeps working on the phone without internet and sends
     saved days when it reconnects.</p>
 
@@ -81,10 +81,10 @@
   <p>These terms are governed by the laws of Kenya.</p>
 
   <h3>Contact</h3>
-  <p>Questions about these terms: <span class="js-contact">use the contact number on the PetroKenya website</span>.</p>
+  <p>Questions about these terms: <span class="js-contact">use the contact number on the Dashaj Kenya website</span>.</p>
 </main>
 <footer class="site-foot">
-  <span>© <span id="year"></span> PetroKenya</span> ·
+  <span>© <span id="year"></span> Dashaj Kenya</span> ·
   <a href="/welcome.html">Home</a> · <a href="/terms.html">Terms</a> · <a href="/privacy.html">Privacy</a> · <a href="/">Sign in</a>
 </footer>
 <script>
@@ -92,7 +92,7 @@ document.getElementById('year').textContent = new Date().getFullYear();
 // The contact number comes from the service's settings
 fetch('/api/plan').then(r => r.json()).then(p => {
   document.querySelectorAll('.js-contact').forEach(e => {
-    e.textContent = p.sales_phone ? 'call or WhatsApp ' + p.sales_phone : 'use the contact number on the PetroKenya website';
+    e.textContent = p.sales_phone ? 'call or WhatsApp ' + p.sales_phone : 'use the contact number on the Dashaj Kenya website';
   });
 }).catch(() => {});
 </script>
