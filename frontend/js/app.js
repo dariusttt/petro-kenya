@@ -507,11 +507,11 @@ const FIELD_LABELS = {
   gas_items: 'Gas & lubricant sales', invoices: 'Credit invoices', mpesa_till: 'M-Pesa till',
   mpesa_ref: 'M-Pesa ref', credit_customer: 'Credit customer', kra_pin: 'KRA PIN', kra_business: 'Business name',
   kra_period: 'Tax period', kra_branch: 'KRA branch', kra_etr: 'ETR number', kra_return_type: 'Return type',
-  kra_remarks: 'Remarks', deliveries: 'Deliveries'
+  kra_remarks: 'Remarks', deliveries: 'Deliveries', etims_sales: 'Declared on eTIMS'
 };
 const ACTION_LABELS = { create: 'Created', update: 'Changed', delete: 'Moved to bin', restore: 'Restored from bin',
   purge: 'Deleted for good', approve: 'Approved and locked', reopen: 'Reopened',
-  payments: 'Payments received updated' };
+  payments: 'Payments received updated', etims: 'eTIMS report imported', 'etims-removed': 'eTIMS import removed' };
 
 function histValue(v) {
   if (Array.isArray(v)) return v.length + ' item' + (v.length === 1 ? '' : 's');
@@ -1950,6 +1950,175 @@ function openVatSummary() {
   setTimeout(() => $('vatBox').scrollIntoView({ behavior: 'smooth', block: 'start' }), 400);
 }
 
+// ── 📥 eTIMS report: the sales report from the station's eTIMS system, read from Excel or CSV ──
+let ETIMS_FILE = null;     // { name, data: base64 }
+let ETIMS_REP = null;      // the server's reading of the file
+let ETIMS_MAP = null;      // columns chosen by hand
+let ETIMS_BRANCHES = {};   // branch names in the file → the company's branches
+const ETIMS_FIELDS = [['date', 'Date'], ['amount', 'Amount (KES)'], ['litres', 'Litres'],
+  ['product', 'Product'], ['branch', 'Branch'], ['invoice', 'Invoice no.']];
+const ETIMS_LEFT_OUT = { 'no date': ['without a date', 'without a date'], 'no amount': ['without an amount', 'without an amount'],
+  totals: ['total row', 'total rows'], cancelled: ['cancelled', 'cancelled'], future: ['future date', 'future dates'],
+  branch: ['other branch', 'other branches'] };
+
+// The day's eTIMS figure is locked once it comes from an imported report
+function showEtimsImport(r) {
+  const imp = r && r.etims_import, input = $('fEtims'), note = $('kEtimsFrom');
+  if (!input || !note) return;
+  input.readOnly = !!imp;
+  note.hidden = !imp;
+  note.textContent = imp ? `📥 From the eTIMS report ${imp.file}, imported by ${imp.by}`
+    + (imp.invoices != null ? ` · ${imp.invoices} invoice${imp.invoices === 1 ? '' : 's'}` : '')
+    + (imp.litres != null ? ` · ${fmtL(imp.litres)} L` : '') : '';
+}
+
+function etimsOwnBranch() { return USER && USER.role === 'manager' && USER.station ? USER.station : ''; }
+
+function openEtims() {
+  const own = etimsOwnBranch();
+  $('etStation').innerHTML = own ? `<option value="${esc(own)}">${esc(own)}</option>`
+    : '<option value="">Use the branch column in the file</option>'
+      + STATIONS.map(s => `<option value="${esc(s)}">Everything is ${esc(s)}</option>`).join('');
+  $('etStation').disabled = !!own;
+  ETIMS_FILE = ETIMS_REP = ETIMS_MAP = null; ETIMS_BRANCHES = {};
+  $('etFile').value = '';
+  $('etMap').hidden = true; $('etResult').innerHTML = ''; $('etSave').hidden = true;
+  $('etimsOverlay').classList.add('open');
+  etimsList();
+}
+function closeEtims() { $('etimsOverlay').classList.remove('open'); }
+
+function etimsChooseFile() {
+  const f = $('etFile').files[0];
+  ETIMS_FILE = ETIMS_REP = ETIMS_MAP = null; ETIMS_BRANCHES = {};
+  $('etMap').hidden = true; $('etSave').hidden = true; $('etResult').innerHTML = '';
+  if (!f) return;
+  if (f.size > 5 * 1024 * 1024) {
+    $('etResult').innerHTML = '<div class="et-err">⚠️ The file is larger than 5 MB — export a shorter period (a month at most)</div>';
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => { ETIMS_FILE = { name: f.name, data: String(reader.result).split(',').pop() }; etimsRun(false); };
+  reader.onerror = () => toast('⚠️ That file could not be read', true);
+  reader.readAsDataURL(f);
+}
+
+async function etimsRun(save) {
+  if (!ETIMS_FILE) return;
+  const body = { filename: ETIMS_FILE.name, data: ETIMS_FILE.data, station: $('etStation').value,
+    branch_map: ETIMS_BRANCHES, save };
+  if (ETIMS_MAP) body.mapping = ETIMS_MAP;
+  $('etSave').disabled = true;
+  if (!save) $('etResult').innerHTML = '<div class="et-sum">Reading the report…</div>';
+  let rep;
+  try {
+    rep = await api('POST', '/etims/import', body);
+  } catch (e) {
+    $('etSave').disabled = false;
+    if (save) { toast('⚠️ ' + e.message, true); return; }
+    ETIMS_REP = null; $('etMap').hidden = true; $('etSave').hidden = true;
+    $('etResult').innerHTML = `<div class="et-err">⚠️ ${esc(e.message)}</div>`;
+    return;
+  }
+  $('etSave').disabled = false;
+  if (save) {
+    toast(`✅ eTIMS figures saved for ${rep.saved} day${rep.saved === 1 ? '' : 's'}`);
+    loadRecordForDateAndStation();
+    refreshAlerts();
+    etimsList();
+    return etimsRun(false);     // show the days as they now stand
+  }
+  ETIMS_REP = rep;
+  // No branch column and several branches: start from the branch on screen
+  if (rep.error && rep.mapping.branch == null && !$('etStation').value && sv('fStation')
+      && STATIONS.includes(sv('fStation')) && /branch/i.test(rep.error)) {
+    $('etStation').value = sv('fStation');
+    return etimsRun(false);
+  }
+  renderEtims();
+}
+
+function etimsPickColumn() {
+  ETIMS_MAP = { header_row: ETIMS_REP.header_row };
+  document.querySelectorAll('#etMap select').forEach(s => { ETIMS_MAP[s.dataset.f] = s.value === '' ? null : Number(s.value); });
+  etimsRun(false);
+}
+
+function etimsPickBranch(sel) {
+  if (sel.value) ETIMS_BRANCHES[sel.dataset.b] = sel.value; else delete ETIMS_BRANCHES[sel.dataset.b];
+  etimsRun(false);
+}
+
+function renderEtims() {
+  const rep = ETIMS_REP;
+  const columns = chosen => '<option value="">— not in the file —</option>' + rep.columns.map(c =>
+    `<option value="${c.index}"${chosen === c.index ? ' selected' : ''}>${esc(c.heading)}${c.example ? ' · e.g. ' + esc(c.example) : ''}</option>`).join('');
+  $('etMap').innerHTML = ETIMS_FIELDS.map(([f, label]) =>
+    `<div class="ig"><label>${esc(label)}</label><select data-f="${f}" onchange="etimsPickColumn()">${columns(rep.mapping[f])}</select></div>`).join('');
+  $('etMap').hidden = false;
+
+  let html = rep.error ? `<div class="et-err">⚠️ ${esc(rep.error)}</div>` : '';
+  const unknown = Object.entries(rep.unknown_branches || {});
+  if (unknown.length) {
+    const own = etimsOwnBranch(), choices = own ? [own] : STATIONS;
+    html += '<div class="m-sub" style="margin:0 0 6px">These branch names in the file aren\'t recognised. Choose which branch each one is, or leave its rows out:</div>'
+      + '<div class="et-branches">' + unknown.map(([name, n]) =>
+        `<div class="ig"><label>${esc(name)} · ${n} row${n === 1 ? '' : 's'}</label><select data-b="${esc(name)}" onchange="etimsPickBranch(this)">`
+        + '<option value="">Leave out</option>'
+        + choices.map(s => `<option value="${esc(s)}"${ETIMS_BRANCHES[name] === s ? ' selected' : ''}>${esc(s)}</option>`).join('')
+        + '</select></div>').join('') + '</div>';
+  }
+  const days = rep.days || [];
+  if (!rep.error) {
+    const total = days.reduce((s, d) => s + d.amount, 0);
+    const left = Object.entries(rep.left_out || {}).map(([k, n]) => `${n} ${(ETIMS_LEFT_OUT[k] || [k, k])[n === 1 ? 0 : 1]}`).join(' · ');
+    html += `<div class="et-sum"><b>${days.length}</b> day${days.length === 1 ? '' : 's'} · <b>KES ${fmt(total)}</b> from ${rep.used} row${rep.used === 1 ? '' : 's'}`
+      + (left ? `<br>Rows left out: ${esc(left)}` : '') + '</div>';
+  }
+  if (days.length) {
+    html += '<div class="tbl-wrap"><table class="et-table"><thead><tr><th>Day</th>'
+      + '<th class="num">eTIMS</th><th class="num">Pumps</th><th>Status</th></tr></thead><tbody>'
+      + days.slice(0, 200).map(d => {
+        const gap = d.pump_sales == null ? null : r2(d.pump_sales - d.amount);
+        let status = d.approved ? '🔒 Approved, so not changed'
+          : d.pump_sales == null ? 'Day not saved yet; used when it is'
+          : gap > 1 ? `⚠️ KES ${fmt(gap)} not declared` : gap < -1 ? 'More than the pumps sold' : '✅ Matches';
+        if (!d.approved && d.current && Math.abs(d.current - d.amount) > 0.005) status += ` · was KES ${fmt(d.current)}`;
+        return `<tr><td class="day">${esc(fmtDay(d.date))}<br><small>${esc(d.station)}</small></td>`
+          + `<td class="num">${fmt(d.amount)}${d.litres != null ? `<br><small>${fmtL(d.litres)} L</small>` : ''}</td>`
+          + `<td class="num">${d.pump_sales == null ? '—' : fmt(d.pump_sales)}${d.pump_litres ? `<br><small>${fmtL(d.pump_litres)} L</small>` : ''}</td>`
+          + `<td class="st${gap > 1 && !d.approved ? ' bad' : ''}">${esc(status)}</td></tr>`;
+      }).join('') + '</tbody></table></div>';
+  }
+  $('etResult').innerHTML = html;
+  const n = days.filter(d => !d.approved).length;
+  $('etSave').hidden = !!rep.error || !n;
+  $('etSave').textContent = `💾 Save ${n} day${n === 1 ? '' : 's'}`;
+}
+
+async function etimsList() {
+  const from = new Date(Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+  let days;
+  try { days = (await api('GET', '/etims/days?from=' + from)).days || []; }
+  catch (e) { $('etList').innerHTML = `<div class="m-sub">${esc(e.message)}</div>`; return; }
+  $('etList').innerHTML = days.length ? days.slice(0, 150).map(d =>
+    `<div class="et-row"><span>${esc(fmtDay(d.report_date))} · ${esc(d.station)} · <b>KES ${fmt(d.amount)}</b>`
+    + `<br><small>${esc(d.file_name)} · ${esc(d.imported_by)}</small></span>`
+    + `<button class="btn btn-o btn-sm" title="Remove this import" onclick="etimsRemove(${d.id})">🗑</button></div>`).join('')
+    : '<div class="m-sub">Nothing imported yet.</div>';
+}
+
+async function etimsRemove(id) {
+  const ok = await showConfirmModal('Remove this import?',
+    "The day's eTIMS figure is cleared, so it can be typed in or imported again.");
+  if (!ok) return;
+  try { await api('DELETE', '/etims/days/' + id); } catch (e) { toast('⚠️ ' + e.message, true); return; }
+  toast('Import removed');
+  etimsList();
+  loadRecordForDateAndStation();
+  refreshAlerts();
+}
+
 function downloadVatCSV() {
   location.href = '/api/reports/vat.csv?month=' + encodeURIComponent($('repMonth').value || todayLocal().slice(0, 7));
 }
@@ -2036,6 +2205,7 @@ function populateFormFromRecord(r) {
   // Payments
   setVal('fMpesa', r.mpesa_amount); setVal('fMpesaTxn', r.mpesa_txns);
   setVal('fEtims', r.etims_sales);
+  showEtimsImport(r);
   setVal('fCash', r.cash_amount);
   setVal('fCredit', r.credit_amount); setVal('fCard', r.card_amount);
 
@@ -2085,6 +2255,7 @@ function clearFormForNewEntry() {
   renderAttendants();
   RECEIPTS = [];
   renderReceipts();
+  showEtimsImport(null);
   document.querySelectorAll('input[type="number"]').forEach(i => { if (!i.readOnly) i.value = ''; });
   ['kPin','kBiz','kPeriod','kEtr','fMpesaTill','fMpesaRef','fCreditCust','kRemarks','fRttNote']
     .forEach(id => $(id) && ($(id).value = ''));
@@ -3010,7 +3181,8 @@ function openDetail(evt, id) {
   // KRA
   $('rdVat').textContent    = 'KES ' + fmt(num(r.output_vat));
   $('rdInVat').textContent  = 'KES ' + fmt(num(r.input_vat));
-  $('rdEtims').textContent  = num(r.etims_sales) ? 'KES ' + fmt(num(r.etims_sales)) + (num(r.etims_gap) > 1 ? ` (KES ${fmt(num(r.etims_gap))} short)` : ' ✅') : 'Not entered';
+  $('rdEtims').textContent  = (num(r.etims_sales) ? 'KES ' + fmt(num(r.etims_sales)) + (num(r.etims_gap) > 1 ? ` (KES ${fmt(num(r.etims_gap))} short)` : ' ✅') : 'Not entered')
+    + (r.etims_import ? ' · 📥 from the eTIMS report' : '');
   $('rdTax').textContent    = 'KES ' + fmt(num(r.total_tax));
   $('rdKraPin').textContent  = r.kra_pin || '—';
   $('rdKraType').textContent = r.kra_return_type || '—';
@@ -3171,6 +3343,7 @@ function openKra() {
 }
 function closeKra() { $('kraOverlay').classList.remove('open'); }
 $('kraOverlay').addEventListener('click', e => { if(e.target===$('kraOverlay')) closeKra(); });
+$('etimsOverlay').addEventListener('click', e => { if (e.target === $('etimsOverlay')) closeEtims(); });
 $('detailOverlay').addEventListener('click', e => { if(e.target===$('detailOverlay')) closeDetail(); });
 $('confirmOverlay').addEventListener('click', e => { if(e.target===$('confirmOverlay')) closeConfirmModal(false); });
 $('accountOverlay').addEventListener('click', e => { if(e.target===$('accountOverlay')) closeAccount(); });

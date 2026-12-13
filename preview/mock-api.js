@@ -813,6 +813,8 @@
       return { backups: db.backups, email_configured: false, backup_emails: db.settings.backup_emails || '', last_email: null };
     }
     if (path === '/api/backups/email') fail(400, "The website preview can't send email — this works once the app is hosted");
+    if (path === '/api/etims/import') fail(400, "The website preview can't read report files — this works once the app is hosted");
+    if (path === '/api/etims/days') return { days: [] };
     if (path === '/api/settings/test-email') fail(400, "The website preview can't send email — this works once the app is hosted");
     if (path === '/api/tax-rates') return { vat_rate_pct: 16 };
     if (path.startsWith('/api/reports/vat')) {
