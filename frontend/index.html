@@ -14,7 +14,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dashaj Kenya">
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/styles.css?v=38">
+<link rel="stylesheet" href="css/styles.css?v=39">
 </head>
 <body>
 
@@ -709,7 +709,9 @@
           <div class="kcc-title">🧾 eTIMS Check</div>
           <div class="ig"><label for="fEtims">Sales declared on eTIMS today (KES)</label>
             <input type="number" id="fEtims" step="0.01" placeholder="ETR daily (Z) report + eTIMS portal invoices" oninput="calc()"></div>
+          <div class="m-sub etims-from" id="kEtimsFrom" hidden></div>
           <div class="m-sub" id="kEtimsCheck" style="margin:8px 0 0"></div>
+          <button type="button" class="btn btn-b btn-sm no-staff" style="margin-top:10px" onclick="openEtims()">📥 Import eTIMS report</button>
         </div>
 
         <div class="ig" style="margin-top:16px">
@@ -1337,6 +1339,32 @@
   </div>
 </div>
 
+<!-- ══ eTIMS REPORT IMPORT ══ -->
+<div class="overlay" id="etimsOverlay">
+  <div class="modal" style="max-width:760px">
+    <div class="m-title">📥 Import eTIMS report</div>
+    <div class="m-sub">Download the sales report from your eTIMS system as Excel (.xlsx) or CSV, for a day or a whole
+      month, and choose it here. Each day's eTIMS total is put next to what the pumps sold, and the days you save take
+      their eTIMS figure from the report.</div>
+    <div class="g2">
+      <div class="ig"><label for="etFile">Report file</label>
+        <input type="file" id="etFile" accept=".xlsx,.xlsm,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onchange="etimsChooseFile()"></div>
+      <div class="ig"><label for="etStation">Branch</label>
+        <select id="etStation" onchange="etimsRun(false)"></select></div>
+    </div>
+    <div id="etMap" class="et-map" hidden></div>
+    <div id="etResult"></div>
+    <div class="m-foot">
+      <button class="btn btn-o" onclick="closeEtims()">Close</button>
+      <button class="btn btn-g" id="etSave" onclick="etimsRun(true)" hidden>💾 Save</button>
+    </div>
+    <div class="m-sec" style="margin-top:18px">
+      <div class="m-sec-ttl">Imported in the last 60 days</div>
+      <div id="etList"></div>
+    </div>
+  </div>
+</div>
+
 <!-- ══ CUSTOMER STATEMENT ══ -->
 <div class="overlay" id="statementOverlay">
   <div class="modal" style="max-width:680px">
@@ -1393,7 +1421,7 @@
 
 <div id="toast"></div>
 
-<script src="js/i18n.js?v=38"></script>
-<script src="js/app.js?v=38"></script>
+<script src="js/i18n.js?v=39"></script>
+<script src="js/app.js?v=39"></script>
 </body>
 </html>
