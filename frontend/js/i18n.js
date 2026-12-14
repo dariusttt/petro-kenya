@@ -305,7 +305,7 @@ const SW = {
   'Reset password': 'Weka nenosiri jipya', 'Sign out on every device': 'Toka kwenye kila kifaa',
 
   // ── Side menu (☰) ──
-  'Menu': 'Menyu', 'Close menu': 'Funga menyu', 'Live Summary': 'Muhtasari wa Sasa', 'Open the live summary': 'Fungua muhtasari', 'Home': 'Mwanzo', 'Prices & Customers': 'Bei na Wateja',
+  'Menu': 'Menyu', 'Close menu': 'Funga menyu', 'Home': 'Mwanzo', 'Prices & Customers': 'Bei na Wateja',
   'Reports & Records': 'Ripoti na Kumbukumbu', 'My Account': 'Akaunti Yangu', 'Administration': 'Usimamizi',
   'Subscription': 'Usajili wa Huduma', 'Branches & M-Pesa': 'Matawi na M-Pesa', 'Owner dashboard': 'Dashibodi ya Mmiliki',
 
