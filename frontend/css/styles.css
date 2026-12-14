@@ -391,28 +391,6 @@ body.no-profit .pbox-4 .pbox-item+.pbox-item{border-left:1px solid var(--brd);bo
 .login-error.ok{color:var(--acc)}
 .login-hint{display:block;min-height:0;margin-top:4px;font-size:.72rem;color:var(--red)}
 .login-hint:empty{display:none}
-/* 📥 eTIMS report import */
-.et-map{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 12px;margin:4px 0 12px}
-.et-map .ig{margin:0}
-.et-map select{font-size:.8rem}
-.et-sum{font-family:var(--mono);font-size:.74rem;line-height:1.6;margin:6px 0 10px;color:var(--mut)}
-.et-sum b{color:var(--txt)}
-.et-err{color:var(--red);font-family:var(--mono);font-size:.78rem;margin:6px 0 10px}
-.et-branches{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 12px;margin:0 0 12px}
-.et-table{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:.7rem}
-.et-table th{font-size:.6rem;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut);text-align:left;
-  padding:8px 5px;border-bottom:1px solid var(--brd)}
-.et-table th.num{text-align:right}
-.et-table td{padding:7px 5px;border-bottom:1px solid var(--brd);vertical-align:top;white-space:nowrap}
-.et-table tr:last-child td{border-bottom:0}
-.et-table small{color:var(--mut)}
-.et-table td.day{white-space:normal;min-width:72px}
-.et-table td.st{white-space:normal;min-width:90px}
-.et-row{display:flex;align-items:center;gap:10px;justify-content:space-between;padding:7px 0;
-  border-bottom:1px solid var(--brd);font-family:var(--mono);font-size:.74rem}
-.et-row:last-child{border-bottom:0}
-.et-row small{color:var(--mut)}
-.etims-from{margin:6px 0 0;color:var(--acc)}
 .login-trial{display:block;margin:8px 0 0;padding:12px 10px;border:1px dashed var(--brd);border-radius:10px;
   text-align:center;font-family:var(--mono);font-size:.74rem;line-height:1.6;color:var(--mut);text-decoration:none}
 .login-trial b{color:var(--acc);font-weight:700;text-decoration:underline;white-space:nowrap}

@@ -69,9 +69,6 @@ API (all JSON; everything except /api/health and /api/login needs a signed-in se
     PK_OWNERS             usernames of the home company's admins who run the service (default: all its admins)
     GET    /api/branding?company=   (no sign-in: the company name; found: false for an unknown code)   company_name is set with PUT /api/settings (admin)
     POST   /api/uploads {data: base64 photo, station}   GET /api/uploads/<id>
-    POST   /api/etims/import {filename, data: base64 .xlsx/.csv, station?, mapping?, branch_map?, save}
-           (manager/admin: reads the eTIMS system's sales report; with save, sets each day's eTIMS figure)
-    GET    /api/etims/days?station=&from=&to=   DELETE /api/etims/days/<id>   (manager/admin)
     GET|POST /api/backups   POST /api/backups/email   GET /api/backups/<name>.zip|.pdf   (admin)
     GET    /api/analytics?station=       GET /api/export.csv?station=
     GET|POST /api/users   DELETE /api/users/<id>   POST /api/users/<id>/password   (admin)
@@ -84,8 +81,6 @@ yesterday's records. Deleting moves a record to the bin, and every change is
 kept in the record's history.
 """
 
-import base64
-import binascii
 import csv
 import getpass
 import hashlib
@@ -108,7 +103,6 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import business
 import companies
-import etims
 import pdf
 
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -651,8 +645,7 @@ class Store:
                 c.execute("UPDATE record_versions SET data = json_set(data, '$.station', ?) "
                           "WHERE json_extract(data, '$.station') = ?", (new, old))
                 c.execute("UPDATE record_versions SET station = ? WHERE station = ?", (new, old))
-                for table in ("users", "prices", "credit_payments", "uploads", "mpesa_payments", "pump_roster",
-                              "etims_days"):
+                for table in ("users", "prices", "credit_payments", "uploads", "mpesa_payments", "pump_roster"):
                     if table in tables:
                         c.execute("UPDATE %s SET station = ? WHERE station = ?" % table, (new, old))
                 if "alerts" in tables:
@@ -681,8 +674,6 @@ class Store:
             self.conn.execute("DELETE FROM pump_roster WHERE station = ?", (name,))
             if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'mpesa_payments'").fetchone():
                 self.conn.execute("UPDATE mpesa_payments SET station = NULL WHERE station = ?", (name,))
-            if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'etims_days'").fetchone():
-                self.conn.execute("DELETE FROM etims_days WHERE station = ?", (name,))
             self.conn.commit()
 
     @staticmethod
@@ -886,7 +877,7 @@ class Store:
         for row in rows:
             data = json.loads(row["data"])
             changes = []
-            if prev is not None and row["action"] in ("update", "create", "etims", "etims-removed"):
+            if prev is not None and row["action"] in ("update", "create"):
                 for field in HISTORY_FIELDS:
                     before, after = prev.get(field), data.get(field)
                     if json.dumps(before, sort_keys=True) != json.dumps(after, sort_keys=True):
@@ -1315,7 +1306,7 @@ class Auth:
 # ── Companies: each one's own database and helpers ────────────────────────────
 # What a request works on once it knows which company it's for. The mailer and SMS sender
 # are shared by every company (the server's own email and SMS accounts).
-TENANT_PARTS = ("store", "auth", "settings", "alerts", "credit", "uploads", "mpesa", "backups", "etims")
+TENANT_PARTS = ("store", "auth", "settings", "alerts", "credit", "uploads", "mpesa", "backups")
 
 
 class Tenant:
@@ -1334,7 +1325,6 @@ class Tenant:
         # Safaricom reports another company's payments to /api/c2b/<company code>/<secret>/…
         self.mpesa.hook_prefix = "" if company["home"] else company["code"] + "/"
         self.backups = business.Backups(self.store, self.settings, mailer, uploads_dir, backups_dir)
-        self.etims = etims.EtimsDays(self.store)
 
 
 class Tenants:
@@ -1731,64 +1721,6 @@ class Handler(BaseHTTPRequestHandler):
             saved, _ = self.store.save(rec, rec_id=rec_id, by="system", action="payments")
             self.alerts.sync_record(saved, now_iso())
 
-    def _apply_etims(self, station, report_date, imported, by):
-        """Put an imported eTIMS figure on the day's record (or take it off when the import is
-        removed). Approved days stay as they are."""
-        found = self.store.list(station, report_date)
-        if not found or found[0].get("approved_at"):
-            return
-        rec, rec_id = dict(found[0]), found[0]["id"]
-        for k in ("id", "uid", "created_at", "updated_at", "deleted_at", "deleted_by", "approved_at", "approved_by"):
-            rec.pop(k, None)
-        if imported:
-            rec["etims_sales"], rec["etims_import"] = imported["amount"], etims.import_note(imported)
-        elif rec.pop("etims_import", None) is not None:
-            rec["etims_sales"] = 0
-        else:
-            return
-        saved, _ = self.store.save(rec, rec_id=rec_id, by=by, action="etims" if imported else "etims-removed")
-        self.alerts.sync_record(saved, now_iso())
-
-    def _etims_import(self, user):
-        body = self._body(max_bytes=8 * 1024 * 1024)
-        try:
-            data = base64.b64decode(str(body.get("data") or "").split(",", 1)[-1])
-        except (ValueError, binascii.Error):
-            raise ApiError(HTTPStatus.BAD_REQUEST, "The file didn't arrive whole — choose it again")
-        stations = self.store.stations()
-        only = user["station"] if user["role"] == "manager" and user["station"] else None
-        station = only or str(body.get("station") or "").strip() or None
-        if station and station not in stations:
-            raise ApiError(HTTPStatus.BAD_REQUEST, "Unknown branch")
-        mapping = body.get("mapping") if isinstance(body.get("mapping"), dict) else None
-        branch_map = body.get("branch_map") if isinstance(body.get("branch_map"), dict) else None
-        filename = re.sub(r"[\x00-\x1f]", "", os.path.basename(str(body.get("filename") or "report")))[:120] or "report"
-        try:
-            rep = etims.read_report(filename, data, stations, today(), mapping, station, branch_map, only)
-        except etims.FileError as e:
-            raise ApiError(HTTPStatus.BAD_REQUEST, str(e))
-        # Each day next to what's saved for it
-        for day in rep["days"]:
-            rec = self.store.find_day(day["station"], day["date"])
-            live = rec if rec and not rec.get("deleted_at") else None
-            day["pump_sales"] = num(live.get("gross_revenue")) if live else None
-            day["pump_litres"] = num(live.get("total_litres")) if live else None
-            day["current"] = num(live.get("etims_sales")) if live else None
-            day["approved"] = bool(rec and rec.get("approved_at"))
-            day["imported_before"] = self.etims.get(day["station"], day["date"]) is not None
-        rep["saved"] = 0
-        if body.get("save"):
-            if rep["error"]:
-                raise ApiError(HTTPStatus.BAD_REQUEST, rep["error"])
-            at = now_iso()
-            for day in rep["days"]:
-                if day["approved"]:
-                    continue
-                row = self.etims.save(day, filename, user["username"], at)
-                self._apply_etims(day["station"], day["date"], row, user["username"])
-                rep["saved"] += 1
-        return rep
-
     def _check_overdue(self):
         try:
             self.alerts.sync_overdue(self.credit, now_iso(), today())
@@ -1850,12 +1782,6 @@ class Handler(BaseHTTPRequestHandler):
         # Credit customers who paid off their accounts here today, in the till or on the till number
         paid = self.credit.received(rec["station"], rec["report_date"])
         rec["debt_collected"], rec["debt_collected_count"] = paid["total"], paid["count"]
-        # The eTIMS figure comes from the eTIMS system's own report once one is imported
-        imported = self.etims.get(rec["station"], rec["report_date"])
-        if imported:
-            rec["etims_sales"], rec["etims_import"] = imported["amount"], etims.import_note(imported)
-        else:
-            rec.pop("etims_import", None)
         rec["opening_mismatches"] = opening_mismatches(
             rec, self.store.previous(rec["station"], rec["report_date"]))
         # Receipt photos must be real uploads from the same branch
@@ -2421,26 +2347,6 @@ class Handler(BaseHTTPRequestHandler):
             self._require_admin(user)
             self.store.remove_station(unquote(mm.group(1)))
             return self._json(HTTPStatus.OK, {"stations": self.store.stations()})
-        # ── The eTIMS system's sales report (managers and admins) ──
-        if path.startswith("/api/etims/") and not sees_private(user):
-            raise ApiError(HTTPStatus.FORBIDDEN, "Only a branch manager or admin can import eTIMS reports")
-        if path == "/api/etims/import" and m == "POST":
-            return self._json(HTTPStatus.OK, self._etims_import(user))
-        if path == "/api/etims/days" and m == "GET":
-            station = self._station_scope(user, q.get("station"))
-            return self._json(HTTPStatus.OK, {"days": self.etims.list(station, q.get("from"), q.get("to"))})
-        mm = re.fullmatch(r"/api/etims/days/(\d+)", path)
-        if mm and m == "DELETE":
-            day = self.etims.by_id(int(mm.group(1)))
-            if not day:
-                raise ApiError(HTTPStatus.NOT_FOUND, "That import is already gone")
-            self._station_scope(user, day["station"])
-            rec = self.store.find_day(day["station"], day["report_date"])
-            if rec and rec.get("approved_at"):
-                raise ApiError(HTTPStatus.CONFLICT, "That day is approved and locked — an admin must reopen it first")
-            self.etims.remove(day["id"])
-            self._apply_etims(day["station"], day["report_date"], None, user["username"])
-            return self._json(HTTPStatus.OK, {"removed": day["id"]})
         # ── Receipt photos ──
         if path == "/api/uploads" and m == "POST":
             body = self._body(max_bytes=5 * 1024 * 1024)

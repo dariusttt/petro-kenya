@@ -119,22 +119,6 @@ new invoices or payments, but it's never deleted — its invoices and payments s
 - **eTIMS check:** each day, enter the total declared on eTIMS (ETR daily Z report + eTIMS portal
   invoices). The KRA page compares it with sales from the pumps, and a shortfall of more than
   KES 500 (Tax Rates) raises an **eTIMS sales declared short** alert.
-- **📥 Import eTIMS report** (KRA page, managers and admins): instead of typing the total, upload
-  the sales report from the station's eTIMS fuel system — Excel (.xlsx) or CSV, a day or a month.
-  KRA requires each station's pumps to send every sale to eTIMS through a KRA-certified eTIMS fuel
-  system; Dashaj Kenya doesn't replace that, it checks it. The report is read like this:
-  - The heading row is found even with a title above it. The date, amount, litres, product, branch
-    and invoice columns are picked from their headings (eTIMS field names such as `salesDt` and
-    `totAmt` included) and can be changed by hand.
-  - Dates may be day-first (Kenya) or month-first, compact (`20261201`) or Excel dates.
-  - Total rows, cancelled invoices and future dates are left out; credit notes count against sales.
-  - Branch names are matched loosely ("NGERIA" → Ngeria Branch). Names that don't match are listed,
-    so you can choose their branch. A manager only imports their own branch.
-  - Each day's eTIMS total is shown next to the pump sales before anything is saved. Saving
-    sets each day's eTIMS figure (locked on the day, with where it came from) and raises the
-    shortfall alert. Approved days are left alone. A day saved later takes the imported figure,
-    and removing an import clears the figure again.
-  - Old .xls files and PDFs are refused with a note to export Excel (.xlsx) or CSV instead.
 - **Reports → 🧾 VAT for iTax:** the month per branch (output VAT, input VAT, VAT payable or credit
   to carry forward, eTIMS declared, days with no eTIMS figure), with a download for copying into the
   iTax VAT return. iTax has no public interface for filing, so the return itself is filed on iTax.
