@@ -14,13 +14,14 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Dashaj Kenya">
 <link href="https://fonts.googleapis.com/css2?family=Syne:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/styles.css?v=42">
+<link rel="stylesheet" href="css/styles.css?v=43">
 </head>
 <body>
 
 <!-- ═══ HEADER ═══ -->
 <header>
   <div class="logo">
+    <button type="button" class="menu-btn" id="menuBtn" hidden onclick="openDrawer()" aria-label="Menu" aria-controls="drawer" aria-expanded="false"><span></span><span></span><span></span></button>
     <div class="logo-mark">⛽</div>
     <div class="logo-text">
       <h1 id="brandName" translate="no">Dashaj <span>Kenya</span></h1>
@@ -45,6 +46,64 @@
     <button class="btn btn-b btn-sm" id="userBtn" onclick="openAccount()">👤 Sign in</button>
   </div>
 </header>
+
+<!-- ═══ SIDE MENU (☰): every section in one list, grouped ═══ -->
+<div class="drawer-back" id="drawerBack" onclick="closeDrawer()"></div>
+<nav class="drawer" id="drawer" aria-label="Menu" aria-hidden="true" inert>
+  <div class="drawer-head">
+    <div class="drawer-avatar" id="drawerAvatar" translate="no">DK</div>
+    <div class="drawer-who">
+      <div class="drawer-name" id="drawerName" translate="no">—</div>
+      <div class="drawer-role" id="drawerRole">—</div>
+    </div>
+    <button type="button" class="drawer-icon-btn" onclick="drawerAccount('meSec')" aria-label="My Details">✏️</button>
+    <button type="button" class="drawer-icon-btn" id="drawerClose" onclick="closeDrawer()" aria-label="Close menu">✕</button>
+  </div>
+  <div class="drawer-body">
+    <button type="button" class="drawer-item" data-page="" onclick="drawerGo('')"><span class="di-ico">🏠</span><span>Home</span></button>
+
+    <div class="drawer-grp">Daily Record</div>
+    <button type="button" class="drawer-item" data-page="fuel" onclick="drawerGo('fuel')"><span class="di-ico">⛽</span><span>Fuel Entry</span></button>
+    <button type="button" class="drawer-item" data-page="pay" onclick="drawerGo('pay')"><span class="di-ico">💳</span><span>Payments</span></button>
+    <button type="button" class="drawer-item" data-page="gas" onclick="drawerGo('gas')"><span class="di-ico">🛢️</span><span>Gases & Lubricants</span></button>
+    <button type="button" class="drawer-item" data-page="dips" onclick="drawerGo('dips')"><span class="di-ico">📏</span><span>Dips</span></button>
+    <button type="button" class="drawer-item" data-page="exp" onclick="drawerGo('exp')"><span class="di-ico">📋</span><span>Expenses</span></button>
+    <button type="button" class="drawer-item" data-page="kra" onclick="drawerGo('kra')"><span class="di-ico">🇰🇪</span><span>KRA Filing</span></button>
+
+    <div class="drawer-grp">Prices & Customers</div>
+    <button type="button" class="drawer-item" data-page="prices" onclick="drawerGo('prices')"><span class="di-ico">💲</span><span>Fuel Prices</span></button>
+    <button type="button" class="drawer-item" data-page="credit" onclick="drawerGo('credit')"><span class="di-ico">🧾</span><span>Credit Accounts</span></button>
+
+    <div class="drawer-grp">Reports & Records</div>
+    <button type="button" class="drawer-item" data-page="report" onclick="drawerGo('report')"><span class="di-ico">📈</span><span>Monthly Report</span></button>
+    <button type="button" class="drawer-item" data-page="ana" onclick="drawerGo('ana')"><span class="di-ico">📊</span><span>Analytics</span></button>
+    <button type="button" class="drawer-item" data-page="rec" onclick="drawerGo('rec')"><span class="di-ico">🗂️</span><span>Records</span></button>
+    <button type="button" class="drawer-item" id="drawerAlerts" onclick="closeDrawer();openAlerts()"><span class="di-ico">🔔</span><span>Alerts</span></button>
+    <button type="button" class="drawer-item" id="drawerBin" onclick="closeDrawer();openBin()"><span class="di-ico">🗑️</span><span>Bin</span></button>
+
+    <div class="drawer-grp">My Account</div>
+    <button type="button" class="drawer-item" onclick="drawerAccount('meSec')"><span class="di-ico">🙋</span><span>My Details</span></button>
+    <button type="button" class="drawer-item" onclick="drawerAccount('pwSec')"><span class="di-ico">🔑</span><span>Password & Security</span></button>
+    <div class="drawer-item drawer-lang"><span class="di-ico">🌐</span><span>Language</span>
+      <span class="lang-mini"><button type="button" data-lang="en" onclick="setLanguage('en')">EN</button><button type="button" data-lang="sw" onclick="setLanguage('sw')">SW</button></span>
+    </div>
+
+    <div id="drawerAdmin">
+      <div class="drawer-grp">Administration</div>
+      <button type="button" class="drawer-item" onclick="drawerAccount('companySec')"><span class="di-ico">🏢</span><span>Company</span></button>
+      <button type="button" class="drawer-item" id="drawerSub" onclick="drawerAccount('subSec')"><span class="di-ico">💳</span><span>Subscription</span></button>
+      <button type="button" class="drawer-item" onclick="drawerAccount('stationsSec')"><span class="di-ico">🏪</span><span>Branches & M-Pesa</span></button>
+      <button type="button" class="drawer-item" onclick="drawerAccount('usersSec')"><span class="di-ico">👥</span><span>Users</span></button>
+      <button type="button" class="drawer-item" onclick="drawerAccount('alertSettingsSec')"><span class="di-ico">🔔</span><span>Alert Settings</span></button>
+      <button type="button" class="drawer-item" onclick="drawerAccount('taxSec')"><span class="di-ico">🧾</span><span>Tax Rates</span></button>
+      <button type="button" class="drawer-item" onclick="drawerAccount('backupSec')"><span class="di-ico">💾</span><span>Backups</span></button>
+      <a class="drawer-item" id="drawerOwner" href="/owner.html" hidden><span class="di-ico">👑</span><span>Owner dashboard</span></a>
+    </div>
+  </div>
+  <div class="drawer-foot">
+    <button type="button" class="btn btn-r drawer-out" onclick="closeDrawer();logout()">🚪 Sign out</button>
+  </div>
+</nav>
 
 <main>
   <div class="sub-banner" id="subBanner" hidden></div>
@@ -1393,7 +1452,7 @@
 
 <div id="toast"></div>
 
-<script src="js/i18n.js?v=42"></script>
-<script src="js/app.js?v=42"></script>
+<script src="js/i18n.js?v=43"></script>
+<script src="js/app.js?v=43"></script>
 </body>
 </html>
