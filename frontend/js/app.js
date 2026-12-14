@@ -1260,6 +1260,7 @@ function updateUI() {
 
   // Profit card colour
   $('profCard').style.setProperty('--c', c.netProfit >= 0 ? '#b57bee' : '#e05252');
+  if (document.body.classList.contains('drawer-open')) renderDrawerSummary();
 
   // Profit box
   $('pvRev').textContent  = 'KES '+fmt(c.grossRev);
@@ -1983,12 +1984,15 @@ function showPage(name) {
   window.scrollTo(0, 0);
 }
 
-function updatePageContext() {
+// "Ngeria Branch · Mon, 14 Dec 2026": the day the form and the summary are showing
+function dayContext() {
   const d = sv('fDate');
   const when = d ? new Date(d + 'T00:00:00').toLocaleDateString(LOCALE,
     { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : '';
-  $('pageCtx').textContent = [sv('fStation'), when].filter(Boolean).join(' · ');
+  return [sv('fStation'), when].filter(Boolean).join(' · ');
 }
+
+function updatePageContext() { $('pageCtx').textContent = dayContext(); }
 
 function route() { showPage(location.hash.slice(1)); }
 
@@ -2035,6 +2039,7 @@ function openDrawer() {
   $('drawerAdmin').hidden = !isAdmin;
   $('drawerSub').hidden = !(SUB && SUB.status !== 'free' && SUB.monthly != null);
   $('drawerOwner').hidden = !USER.owner;
+  renderDrawerSummary();
   const cur = ((document.querySelector('.panel.on') || {}).id || '').replace(/^p-/, '');
   document.querySelectorAll('.drawer-item[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === cur));
   document.querySelectorAll('.lang-mini button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
@@ -2043,6 +2048,15 @@ function openDrawer() {
   $('menuBtn').setAttribute('aria-expanded', 'true');
   document.body.classList.add('drawer-open');
   $('drawerClose').focus();
+}
+
+// The home page's summary cards, small, at the top of the menu (profit and VAT stay hidden from staff)
+function renderDrawerSummary() {
+  $('drawerSumCtx').textContent = dayContext();
+  $('drawerSum').innerHTML = [...document.querySelectorAll('.cards .card')].map(card =>
+    `<span class="dsc${card.classList.contains('priv') ? ' priv' : ''}" style="--c:${esc(card.style.getPropertyValue('--c').trim())}">` +
+    `<span class="dsc-lbl">${esc(card.querySelector('.card-lbl').textContent)}</span>` +
+    `<span class="dsc-val">${esc(card.querySelector('.card-val').textContent)}</span></span>`).join('');
 }
 
 function closeDrawer() {
