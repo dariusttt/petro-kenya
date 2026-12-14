@@ -1253,11 +1253,8 @@ function updateUI() {
   $('cExpSub').textContent= `Wages+Util+Misc: KES ${fmt(c.totalExp)}`;
   $('cProfit').textContent= 'KES '+fmt(c.netProfit);
   $('cMarginSub').textContent = `Margin: ${c.profitMgn.toFixed(1)}%`;
-  // KRA's VAT is inside the pump price: sales = price before VAT + 16% of it
-  $('cKra').textContent   = 'KES '+fmt(c.outputVAT);
-  $('cKraSub').textContent= `${r2(c.vatRate * 100)}% of KES ${fmt(c.exVat)} (sales before VAT)`;
   $('cTax').textContent   = 'KES '+fmt(c.totalTax);
-  $('cTaxSub').textContent= `KES ${fmt(c.outputVAT)} − KES ${fmt(c.inputVat)}`;
+  $('cTaxSub').textContent= `Output KES ${fmt(c.outputVAT)} − input KES ${fmt(c.inputVat)}`;
   $('cRevPerL').textContent = 'KES '+fmt(c.revPerL);
   $('cProfPerL').textContent = `Profit/L: KES ${fmt(c.profitPerL)}`;
 
@@ -1889,7 +1886,7 @@ async function emailBackupNow() {
 }
 
 // ── Monthly report ────────────────────────────────────────────────────────────
-const REPORT_COLUMNS = ['days', 'approved_days', 'total_litres', 'gross_revenue', 'output_vat', 'net_profit', 'total_expenses',
+const REPORT_COLUMNS = ['days', 'approved_days', 'total_litres', 'gross_revenue', 'net_profit', 'total_expenses',
   'total_tax', 'mpesa_amount', 'cash_amount', 'credit_amount', 'collection_variance', 'attendant_shortage_total',
   'dip_variance_total', 'delivery_shortfall_litres', 'flagged_days'];
 
@@ -1905,8 +1902,7 @@ async function renderReport() {
   Object.assign(labels, { days: 'Days recorded', approved_days: 'Days approved', flagged_days: 'Days flagged ⚠️' });
   const t = rep.totals;
   $('repCards').innerHTML = [
-    ['Total Sales', 'KES ' + fmt(t.gross_revenue), '#3ecf32'], ['KRA VAT', 'KES ' + fmt(t.output_vat), '#ff9f1c'],
-    ...(seesProfit() ? [['Net Profit', 'KES ' + fmt(t.net_profit), '#b57bee']] : []),
+    ['Total Sales', 'KES ' + fmt(t.gross_revenue), '#3ecf32'], ...(seesProfit() ? [['Net Profit', 'KES ' + fmt(t.net_profit), '#b57bee']] : []),
     ['Litres Sold', fmt(t.total_litres) + ' L', '#5bb8e0'], ['Days Approved', `${t.approved_days} of ${t.days}`, '#f5c518'],
   ].map(([l, v, col]) => `<div class="card" style="--c:${col}"><div class="card-lbl">${l}</div><div class="card-val">${esc(v)}</div></div>`).join('');
   const cell = (row, k) => {
@@ -1922,10 +1918,9 @@ async function renderReport() {
     : `<tr><td colspan="${columns.length + 1}" style="color:var(--mut)">No records saved for this month.</td></tr>`;
   $('repDaily').innerHTML = rep.daily.map(d => `<tr><td>${esc(d.date)}</td><td translate="no">${esc(d.station)}</td>
     <td class="num">${fmt(d.total_litres)}</td><td class="num">KES ${fmt(d.gross_revenue)}</td>
-    <td class="num">KES ${fmt(d.output_vat)}</td>
     <td class="num priv ${d.net_profit < 0 ? 'bad' : ''}">KES ${fmt(d.net_profit)}</td>
     <td>${d.approved ? '<span class="badge bg">✅ Approved</span>' : '<span class="badge by">Open</span>'}</td></tr>`).join('')
-    || '<tr><td colspan="7" style="color:var(--mut)">No days recorded.</td></tr>';
+    || '<tr><td colspan="6" style="color:var(--mut)">No days recorded.</td></tr>';
 }
 
 // ── Monthly VAT summary (Reports page; managers and admins) ───────────────────

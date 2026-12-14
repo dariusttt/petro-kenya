@@ -676,7 +676,7 @@ REPORT_FIELDS = [
     ("petrol_litres", "Petrol litres"), ("diesel_litres", "Diesel litres"), ("kero_litres", "Kerosene litres"),
     ("total_litres", "Total litres"), ("gross_revenue", "Sales (KES)"), ("total_fuel_cost", "Fuel cost (KES)"),
     ("total_expenses", "Expenses (KES)"), ("net_profit", "Net profit (KES)"),
-    ("output_vat", "KRA VAT on sales (KES)"), ("input_vat", "Input VAT, eTIMS invoices (KES)"),
+    ("output_vat", "Output VAT (KES)"), ("input_vat", "Input VAT, eTIMS invoices (KES)"),
     ("total_tax", "VAT payable (KES)"), ("etims_sales", "Declared on eTIMS (KES)"),
     ("mpesa_amount", "M-Pesa (KES)"), ("cash_amount", "Cash (KES)"), ("card_amount", "Card (KES)"),
     ("credit_amount", "Credit sales (KES)"), ("collection_variance", "Sales not collected (KES)"),
@@ -702,8 +702,7 @@ def monthly_report(records, month):
         for key, _ in REPORT_FIELDS:
             b[key] += dip_var if key == "dip_variance_total" else num(r.get(key))
         daily.append({"date": r["report_date"], "station": r["station"],
-                      "gross_revenue": r2(num(r.get("gross_revenue"))), "output_vat": r2(num(r.get("output_vat"))),
-                      "net_profit": r2(num(r.get("net_profit"))),
+                      "gross_revenue": r2(num(r.get("gross_revenue"))), "net_profit": r2(num(r.get("net_profit"))),
                       "total_litres": r2(num(r.get("total_litres"))), "approved": bool(r.get("approved_at"))})
     rows = []
     for b in sorted(branches.values(), key=lambda x: x["station"]):
