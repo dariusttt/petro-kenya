@@ -50,7 +50,7 @@ const SW = {
   'Efficiency': 'Ufanisi',
 
   // ── Menu and pages ──
-  'Sections': 'Sehemu', 'Back': 'Rudi', 'Back to menu': 'Rudi kwenye menyu', 'Save': 'Hifadhi',
+  'Sections': 'Sehemu', 'Back': 'Rudi', 'Back to home': 'Rudi mwanzo', 'Save': 'Hifadhi',
   'Fuel Entry': 'Uingizaji wa Mafuta', 'Pump meter readings, prices and litres sold': 'Usomaji wa mita, bei na lita zilizouzwa',
   'Payments': 'Malipo', 'M-Pesa, cash, card and credit collected': 'M-Pesa, pesa taslimu, kadi na mkopo uliokusanywa',
   'Gases & Lubricants': 'Gesi na Vilainishi', 'LPG cylinders, oils and other items sold': 'Mitungi ya gesi, mafuta ya injini na bidhaa nyingine zilizouzwa',
