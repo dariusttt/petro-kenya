@@ -1958,7 +1958,7 @@ function downloadReportCSV() {
   location.href = '/api/reports/monthly.csv?month=' + encodeURIComponent($('repMonth').value || todayLocal().slice(0, 7));
 }
 
-// ── Pages: the menu opens each section as its own page (#fuel, #pay …) ─────
+// ── Pages: the side menu (☰) opens each section as its own page (#fuel, #pay …) ─────
 // The address hash keeps the browser / phone Back button working.
 const PAGES = ['fuel', 'pay', 'gas', 'dips', 'exp', 'kra', 'prices', 'credit', 'report', 'ana', 'rec'];
 let openedFromMenu = false;
@@ -1966,13 +1966,11 @@ let openedFromMenu = false;
 function showPage(name) {
   const page = PAGES.includes(name) ? name : null;
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === 'p-' + page));
-  document.querySelectorAll('#tabBar .tab-btn').forEach(b =>
-    b.classList.toggle('on', (b.getAttribute('onclick') || '').includes("'" + page + "'")));
   document.body.classList.toggle('in-page', !!page);
   if (page) {
-    const btn = [...document.querySelectorAll('#tabBar .tab-btn')]
-      .find(b => (b.getAttribute('onclick') || '').includes("'" + page + "'"));
-    $('pageTitle').textContent = btn ? btn.querySelector('.tab-name').textContent : '';
+    // The page title is the section's name as the side menu shows it
+    const item = document.querySelector(`.drawer-item[data-page="${page}"]`);
+    $('pageTitle').textContent = item ? [...item.children].map(c => c.textContent.trim()).join(' ') : '';
     updatePageContext();
     if (page === 'ana') renderAnalytics();
     if (page === 'rec') loadRecs();
@@ -1994,7 +1992,7 @@ function updatePageContext() {
 
 function route() { showPage(location.hash.slice(1)); }
 
-// Called by the menu buttons
+// Open a section as its own page from home
 function tab(name) {
   openedFromMenu = true;
   showPage(name);
@@ -2004,7 +2002,7 @@ function tab(name) {
 function goHome() {
   if (openedFromMenu && location.hash) {
     openedFromMenu = false;
-    history.back();                       // hashchange → route() shows the menu
+    history.back();                       // hashchange → route() shows home
   } else {
     try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* ignore */ }
     showPage(null);
@@ -2059,7 +2057,7 @@ function drawerGo(name) {
   closeDrawer();
   if (!name) { goHome(); return; }
   if (document.body.classList.contains('in-page')) {
-    // Page to page: swap the address rather than add to it, so Back still returns to the menu
+    // Page to page: swap the address rather than add to it, so Back still returns home
     try { history.replaceState(null, '', location.pathname + location.search + '#' + name); } catch (e) { /* ignore */ }
     showPage(name);
   } else {
