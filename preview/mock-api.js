@@ -377,7 +377,7 @@
   // ── Monthly report ──────────────────────────────────────────────────────────
   const REPORT_FIELDS = [['petrol_litres', 'Petrol litres'], ['diesel_litres', 'Diesel litres'], ['kero_litres', 'Kerosene litres'],
     ['total_litres', 'Total litres'], ['gross_revenue', 'Sales (KES)'], ['total_fuel_cost', 'Fuel cost (KES)'],
-    ['total_expenses', 'Expenses (KES)'], ['net_profit', 'Net profit (KES)'], ['output_vat', 'Output VAT (KES)'],
+    ['total_expenses', 'Expenses (KES)'], ['net_profit', 'Net profit (KES)'], ['output_vat', 'KRA VAT on sales (KES)'],
     ['input_vat', 'Input VAT, eTIMS invoices (KES)'], ['total_tax', 'VAT payable (KES)'], ['etims_sales', 'Declared on eTIMS (KES)'], ['mpesa_amount', 'M-Pesa (KES)'],
     ['cash_amount', 'Cash (KES)'], ['card_amount', 'Card (KES)'], ['credit_amount', 'Credit sales (KES)'],
     ['collection_variance', 'Sales not collected (KES)'], ['attendant_shortage_total', 'Attendant shortages (KES)'],
@@ -392,7 +392,7 @@
       b.days++; if (r.approved_at) b.approved_days++; if ((r.opening_mismatches || []).length) b.flagged_days++;
       const dipVar = FUELS.reduce((s, f) => s + (num(r[f + '_dip_close']) > 0 ? num(r[f + '_dip_variance']) : 0), 0);
       REPORT_FIELDS.forEach(([k]) => { b[k] += k === 'dip_variance_total' ? dipVar : num(r[k]); });
-      daily.push({ date: r.report_date, station: r.station, gross_revenue: r2(num(r.gross_revenue)),
+      daily.push({ date: r.report_date, station: r.station, gross_revenue: r2(num(r.gross_revenue)), output_vat: r2(num(r.output_vat)),
         net_profit: r2(num(r.net_profit)), total_litres: r2(num(r.total_litres)), approved: !!r.approved_at });
     });
     const branches = Object.values(by).sort((a, b) => a.station.localeCompare(b.station))

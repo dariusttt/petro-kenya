@@ -778,6 +778,10 @@ class BusinessTest(ServerCase):
         self.assertEqual(by["Ngeria Branch"]["petrol_litres"], 200)
         self.assertEqual(rep["totals"]["days"], 3)
         self.assertEqual(rep["totals"]["net_profit"], 3 * 3100)
+        # KRA's 16% VAT is inside the sales: sales = before VAT + 16% of it
+        day = rep["daily"][0]
+        self.assertEqual(day["output_vat"], round(day["gross_revenue"] - round(day["gross_revenue"] / 1.16, 2), 2))
+        self.assertEqual(rep["totals"]["output_vat"], round(3 * day["output_vat"], 2))
         mgr = Client(self.base).login("kmanager").req("GET", "/api/reports/monthly?month=2026-10")[1]
         self.assertEqual([b["station"] for b in mgr["branches"]], ["Moiben Branch"])
         self.assertEqual(self.admin.req("GET", "/api/reports/monthly?month=Oct")[0], 400)
