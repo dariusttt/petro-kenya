@@ -304,6 +304,11 @@ const SW = {
   'Sign out other devices': 'Toka kwenye vifaa vingine', 'Administrator — all branches': 'Msimamizi — matawi yote',
   'Reset password': 'Weka nenosiri jipya', 'Sign out on every device': 'Toka kwenye kila kifaa',
 
+  // ── Side menu (☰) ──
+  'Menu': 'Menyu', 'Close menu': 'Funga menyu', 'Home': 'Mwanzo', 'Prices & Customers': 'Bei na Wateja',
+  'Reports & Records': 'Ripoti na Kumbukumbu', 'My Account': 'Akaunti Yangu', 'Administration': 'Usimamizi',
+  'Subscription': 'Usajili wa Huduma', 'Branches & M-Pesa': 'Matawi na M-Pesa', 'Owner dashboard': 'Dashibodi ya Mmiliki',
+
   // ── Messages ──
   '📴 Saved on this phone — it will be sent when you are back online': '📴 Imehifadhiwa kwenye simu hii — itatumwa ukirudi mtandaoni',
   '⚠️ No data to save — fill in fuel readings first': '⚠️ Hakuna data ya kuhifadhi — jaza usomaji wa mafuta kwanza',

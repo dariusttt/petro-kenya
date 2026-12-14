@@ -317,6 +317,7 @@ async function logout() {
   SUB = null; renderSubBanner();
   renderStationPickers();
   $('alertBtn').hidden = true; $('alertCount').hidden = true;
+  closeDrawer(); $('menuBtn').hidden = true;
   clearFormForNewEntry();
   loadRecs();
   renderAnalytics();
@@ -342,6 +343,7 @@ function applyUserToUI() {
   const isAdmin = USER && USER.role === 'admin';
   const fixed = USER && (USER.role === 'staff' || USER.role === 'manager') && USER.station;
   $('userBtn').textContent = '👤 ' + (USER ? displayName(USER) : 'Sign in');
+  $('menuBtn').hidden = !USER;
   // The operator is whoever is signed in; the server records the same name on save
   $('fOperator').value = displayName(USER);
   const sel = $('fStation');
@@ -604,9 +606,7 @@ function openAccount() {
   $('meFullName').value = USER.full_name || '';
   $('meEmail').value = USER.email || '';
   $('mePhone').value = USER.phone || '';
-  $('acctRole').textContent = isAdmin ? 'Administrator — all branches'
-    : USER.role === 'manager' ? 'Branch Manager — ' + USER.station
-    : 'Staff — ' + (USER.station || 'all branches');
+  $('acctRole').textContent = roleLabel(USER);
   updateMeSummary();
   document.querySelectorAll('.lang-mini button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
   // Start with every section folded, so the page is short
@@ -2012,6 +2012,73 @@ function goHome() {
 }
 
 window.addEventListener('hashchange', route);
+
+// ── Side menu (☰): every section in one list, grouped ───────────────────
+const roleLabel = u => u.role === 'admin' ? 'Administrator — all branches'
+  : u.role === 'manager' ? 'Branch Manager — ' + u.station
+  : 'Staff — ' + (u.station || 'all branches');
+
+// "Mary Wanjiku" → "MW", "boss" → "B"
+function nameInitials(name) {
+  const w = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return '?';
+  return (w[0][0] + (w.length > 1 ? w[w.length - 1][0] : '')).toUpperCase();
+}
+
+function openDrawer() {
+  if (!USER) { showLogin(); return; }
+  const isAdmin = USER.role === 'admin';
+  $('drawerAvatar').textContent = nameInitials(displayName(USER));
+  $('drawerName').textContent = displayName(USER);
+  $('drawerRole').textContent = roleLabel(USER);
+  // Only what this person may use: the server refuses the rest anyway
+  $('drawerAlerts').hidden = !canApprove();
+  $('drawerBin').hidden = !isAdmin;
+  $('drawerAdmin').hidden = !isAdmin;
+  $('drawerSub').hidden = !(SUB && SUB.status !== 'free' && SUB.monthly != null);
+  $('drawerOwner').hidden = !USER.owner;
+  const cur = ((document.querySelector('.panel.on') || {}).id || '').replace(/^p-/, '');
+  document.querySelectorAll('.drawer-item[data-page]').forEach(b => b.classList.toggle('on', b.dataset.page === cur));
+  document.querySelectorAll('.lang-mini button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
+  const d = $('drawer');
+  d.inert = false; d.setAttribute('aria-hidden', 'false');
+  $('menuBtn').setAttribute('aria-expanded', 'true');
+  document.body.classList.add('drawer-open');
+  $('drawerClose').focus();
+}
+
+function closeDrawer() {
+  if (!document.body.classList.contains('drawer-open')) return;
+  document.body.classList.remove('drawer-open');
+  const d = $('drawer');
+  d.inert = true; d.setAttribute('aria-hidden', 'true');
+  $('menuBtn').setAttribute('aria-expanded', 'false');
+}
+
+function drawerGo(name) {
+  closeDrawer();
+  if (!name) { goHome(); return; }
+  if (document.body.classList.contains('in-page')) {
+    // Page to page: swap the address rather than add to it, so Back still returns to the menu
+    try { history.replaceState(null, '', location.pathname + location.search + '#' + name); } catch (e) { /* ignore */ }
+    showPage(name);
+  } else {
+    tab(name);
+  }
+}
+
+// Open the account window at one of its sections
+function drawerAccount(sec) {
+  closeDrawer();
+  openAccount();
+  const s = $(sec);
+  if (!s || s.hidden || !$('accountOverlay').classList.contains('open')) return;
+  s.open = true;
+  setTimeout(() => s.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80);
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+window.addEventListener('hashchange', closeDrawer);
 
 // ── Load a record into the form (used when switching to a date that has data) ─
 function populateFormFromRecord(r) {
