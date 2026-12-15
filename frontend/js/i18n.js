@@ -305,7 +305,7 @@ const SW = {
   'Reset password': 'Weka nenosiri jipya', 'Sign out on every device': 'Toka kwenye kila kifaa',
 
   // ── Side menu (☰) ──
-  'Menu': 'Menyu', 'Close menu': 'Funga menyu', 'Home': 'Mwanzo', 'Prices & Customers': 'Bei na Wateja',
+  'Menu': 'Menyu', 'Close menu': 'Funga menyu', 'Quick menu': 'Menyu ya haraka', 'More': 'Zaidi', 'Home': 'Mwanzo', 'Prices & Customers': 'Bei na Wateja',
   'Reports & Records': 'Ripoti na Kumbukumbu', 'My Account': 'Akaunti Yangu', 'Administration': 'Usimamizi',
   'Subscription': 'Usajili wa Huduma', 'Branches & M-Pesa': 'Matawi na M-Pesa', 'Owner dashboard': 'Dashibodi ya Mmiliki',
 
@@ -427,7 +427,8 @@ function translateTree(root) {
   if (root.nodeType === Node.TEXT_NODE) {
     const p = root.parentElement;
     if (p && !['SCRIPT', 'STYLE', 'TEXTAREA'].includes(p.nodeName) && !p.closest('[translate="no"]')) {
-      const v = t(root.nodeValue);
+      // A tight spot (like the quick menu) can name a shorter Kiswahili word: data-sw="Rekodi"
+      const v = p.hasAttribute('data-sw') ? p.getAttribute('data-sw') : t(root.nodeValue);
       if (v !== root.nodeValue) root.nodeValue = v;
     }
     return;

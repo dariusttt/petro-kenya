@@ -317,7 +317,7 @@ async function logout() {
   SUB = null; renderSubBanner();
   renderStationPickers();
   $('alertBtn').hidden = true; $('alertCount').hidden = true;
-  closeDrawer(); $('menuBtn').hidden = true;
+  closeDrawer(); $('menuBtn').hidden = true; document.body.classList.remove('has-qnav');
   clearFormForNewEntry();
   loadRecs();
   renderAnalytics();
@@ -344,6 +344,7 @@ function applyUserToUI() {
   const fixed = USER && (USER.role === 'staff' || USER.role === 'manager') && USER.station;
   $('userBtn').textContent = '👤 ' + (USER ? displayName(USER) : 'Sign in');
   $('menuBtn').hidden = !USER;
+  document.body.classList.toggle('has-qnav', !!USER);   // the quick menu along the bottom (phones)
   // The operator is whoever is signed in; the server records the same name on save
   $('fOperator').value = displayName(USER);
   const sel = $('fStation');
@@ -1967,6 +1968,7 @@ function showPage(name) {
   const page = PAGES.includes(name) ? name : null;
   document.querySelectorAll('.panel').forEach(p => p.classList.toggle('on', p.id === 'p-' + page));
   document.body.classList.toggle('in-page', !!page);
+  updateQuickNav(page);
   if (page) {
     // The page title is the section's name as the side menu shows it
     const item = document.querySelector(`.drawer-item[data-page="${page}"]`);
@@ -2053,7 +2055,7 @@ function closeDrawer() {
   $('menuBtn').setAttribute('aria-expanded', 'false');
 }
 
-function drawerGo(name) {
+function goSection(name) {
   closeDrawer();
   if (!name) { goHome(); return; }
   if (document.body.classList.contains('in-page')) {
@@ -2076,6 +2078,26 @@ function drawerAccount(sec) {
 }
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrawer(); });
+
+// ── Quick menu: Home, Fuel, Payments, Records and More along the bottom of phone screens ──
+function updateQuickNav(page) {
+  const cur = page || '';
+  const inBar = [...document.querySelectorAll('#qnav [data-page]')].some(b => b.dataset.page === cur);
+  document.querySelectorAll('#qnav .qn-item').forEach(b => {
+    // A section that isn't on the bar lights up More, where it lives
+    const on = b.dataset.page === undefined ? !inBar : b.dataset.page === cur;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+}
+
+// Hide the bar while typing, so it doesn't sit on top of the phone's keyboard
+const isTypingField = el => !!el && el.matches && (el.matches('textarea') ||
+  (el.matches('input') && ['text', 'number', 'password', 'email', 'tel', 'search'].includes(el.type)));
+document.addEventListener('focusin', e => { if (isTypingField(e.target)) document.body.classList.add('typing'); });
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (!isTypingField(document.activeElement)) document.body.classList.remove('typing');
+}, 60));
 window.addEventListener('hashchange', closeDrawer);
 
 // ── Load a record into the form (used when switching to a date that has data) ─
